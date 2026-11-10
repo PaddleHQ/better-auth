@@ -1,0 +1,475 @@
+# @paddle/better-auth
+
+Paddle Billing plugin for [Better Auth](https://better-auth.com). Webhook-driven local subscription
+state, server-created transactions, and a drop-in checkout component for Paddle's overlay/inline
+checkout — no default payment link required.
+
+> Status: pre-release. APIs may change before 1.0.
+
+## Contents
+
+- [How it works](#how-it-works)
+- [Prerequisites](#prerequisites)
+- [Install](#install)
+- [Server setup](#server-setup)
+- [Client setup](#client-setup)
+- [Checkout](#checkout)
+- [Managing subscriptions](#managing-subscriptions)
+- [Payment history and invoices](#payment-history-and-invoices)
+- [Access control](#access-control)
+- [Webhook events](#webhook-events)
+- [Options](#options)
+- [Environment variables](#environment-variables)
+- [Known limitations (v1)](#known-limitations-v1)
+
+## How it works
+
+Paddle is the source of truth for billing; this plugin keeps a **local mirror** of each
+subscription so your app can read entitlement without calling Paddle on every request.
+
+1. A signed-in user hits checkout. The plugin creates a Paddle **transaction** server-side (tagged
+   with the user id) and redirects the browser to your checkout page.
+2. The `PaddleCheckout` component opens Paddle's overlay/inline checkout for that transaction.
+3. Paddle processes payment and sends **webhooks**. The plugin verifies each one, reduces every
+   `subscription.*` event into a row in the `subscription` table, and fires your grant/revoke and
+   lifecycle callbacks.
+4. Your app reads subscription state from its own database — no Paddle round-trip on the hot path.
+
+Because state arrives via webhooks, the local row is **eventually consistent**: it can lag Paddle by
+however long delivery takes (see [Known limitations](#known-limitations-v1)).
+
+## Prerequisites
+
+**Products and prices must exist in Paddle before you configure the plugin.** The plugin never
+creates them — it references existing Paddle **price IDs** (`pri_...`), so set them up first:
+
+1. Create a Paddle account and switch to the **sandbox** for development.
+2. In the Paddle dashboard, create a **product** for each thing you sell, then add one or more
+   **prices** to it (e.g. a monthly price and an annual price for your "Pro" plan). You can also do
+   this via the [Paddle API](https://developer.paddle.com/api-reference/prices/overview).
+3. Copy each price's `pri_...` id — these go into `subscription.plans` (see below).
+4. Grab your credentials (see [Environment variables](#environment-variables)): a server-side
+   **API key**, a client-side **client token**, and a **webhook secret** for the notification
+   destination you'll create in [Webhook events](#webhook-events).
+
+A plan in this plugin is just a friendly name mapped to Paddle price ids:
+
+```ts
+subscription: {
+  enabled: true,
+  plans: [
+    { name: "pro",  priceId: "pri_monthly_pro",  annualPriceId: "pri_annual_pro" },
+    { name: "team", priceId: "pri_monthly_team", annualPriceId: "pri_annual_team", limits: { seats: 10 } },
+  ],
+}
+```
+
+`plans` may also be an **async function** returning that array (`() => Promise<PaddlePlan[]>`), which
+is useful if you load prices from Paddle or your own store at startup rather than hard-coding ids.
+Either way, the ids must already exist in Paddle. `limits` is an optional free-form bag you can read
+back off the resolved plan for your own entitlement logic.
+
+## Install
+
+```bash
+pnpm add @paddle/better-auth @paddle/paddle-node-sdk
+# for the React checkout component:
+pnpm add @paddle/paddle-js
+```
+
+`@paddle/paddle-node-sdk`, `better-auth`, and (for the React component) `@paddle/paddle-js` and
+`react` are peer dependencies — install them in your app.
+
+## Server setup
+
+```ts
+import { betterAuth } from "better-auth";
+import { Paddle, Environment } from "@paddle/paddle-node-sdk";
+import { paddle } from "@paddle/better-auth";
+
+const paddleClient = new Paddle(process.env.PADDLE_API_KEY!, { environment: Environment.sandbox });
+
+export const auth = betterAuth({
+  plugins: [
+    paddle({
+      paddleClient,
+      webhookSecret: process.env.PADDLE_WEBHOOK_SECRET!,
+      checkoutPage: "/checkout", // your page that renders <PaddleCheckout />
+      subscription: {
+        enabled: true,
+        plans: [{ name: "pro", priceId: "pri_...", annualPriceId: "pri_..." }],
+      },
+    }),
+  ],
+});
+```
+
+Run `npx @better-auth/cli migrate` (or `generate`) to add the `subscription` table and the
+`user.paddleCustomerId` column. Then point a Paddle notification destination at
+`https://your-app.com/api/auth/paddle/webhook` — see [Webhook events](#webhook-events) for what to
+subscribe to.
+
+For production, construct the client with `{ environment: Environment.production }` and use your
+live credentials.
+
+## Client setup
+
+```ts
+import { createAuthClient } from "better-auth/client";
+import { paddleClient } from "@paddle/better-auth/client";
+
+export const authClient = createAuthClient({ plugins: [paddleClient()] });
+```
+
+This adds a typed `authClient.paddle.*` namespace:
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `paddle.checkout({ plan, annual?, quantity?, customData?, disableRedirect? })` | `POST /paddle/checkout` | Create a transaction and redirect to your checkout page. |
+| `paddle.subscription.list()` | `GET /paddle/subscription/list` | List the current user's subscription rows. |
+| `paddle.subscription.update({ plan, annual?, subscriptionId?, prorationBillingMode? })` | `POST /paddle/subscription/update` | Upgrade / downgrade / switch billing cycle. |
+| `paddle.subscription.preview({ plan, annual?, subscriptionId?, prorationBillingMode? })` | `POST /paddle/subscription/preview` | Show what an `update` would charge, without making it. |
+| `paddle.subscription.cancel({ subscriptionId?, effectiveFrom? })` | `POST /paddle/subscription/cancel` | Cancel a subscription. |
+| `paddle.subscription.restore({ subscriptionId? })` | `POST /paddle/subscription/restore` | Undo a scheduled cancellation or pause. |
+| `paddle.subscription.pause({ subscriptionId?, effectiveFrom? })` | `POST /paddle/subscription/pause` | Pause a subscription. |
+| `paddle.subscription.resume({ subscriptionId?, onResume? })` | `POST /paddle/subscription/resume` | Resume a paused subscription immediately. |
+| `paddle.portal({ subscriptionId? })` | `POST /paddle/portal` | Get a Paddle-hosted customer portal URL. |
+| `paddle.transaction.list({ query?: { cursor?, perPage? } })` | `GET /paddle/transaction/list` | List the current user's payments, newest first. |
+| `paddle.transaction.invoice({ transactionId, disposition? })` | `POST /paddle/transaction/invoice` | Get a short-lived invoice PDF URL. |
+
+All of these except `checkout`'s redirect require an authenticated session. Where `subscriptionId`
+is optional, the plugin resolves the caller's single non-canceled subscription automatically and
+returns a `400` if there is more than one (pass the id explicitly in that case).
+
+## Checkout
+
+Kick off checkout from your pricing page:
+
+```ts
+await authClient.paddle.checkout({ plan: "pro" }); // navigates to /checkout?txn=txn_...
+```
+
+Better Auth's client follows the `{ url, redirect: true }` response automatically. To open checkout
+on the current page instead, pass `disableRedirect: true` and hand the transaction id to
+`usePaddleCheckout`:
+
+```tsx
+const { open } = usePaddleCheckout({ clientToken: process.env.NEXT_PUBLIC_PADDLE_CLIENT_TOKEN! });
+
+const { data } = await authClient.paddle.checkout({ plan: "pro", disableRedirect: true });
+if (data) await open(data.transactionId);
+```
+
+Then render the checkout component on your `checkoutPage`. It reads the transaction id from the URL
+query param and opens Paddle checkout:
+
+```tsx
+// app/checkout/page.tsx
+"use client";
+import { PaddleCheckout } from "@paddle/better-auth/react";
+
+export default function CheckoutPage() {
+  return (
+    <PaddleCheckout
+      clientToken={process.env.NEXT_PUBLIC_PADDLE_CLIENT_TOKEN!}
+      environment="sandbox"        // or "production"
+      displayMode="inline"         // or "overlay"
+      theme="light"                // or "dark"
+      onCompleted={() => (window.location.href = "/welcome")}
+    />
+  );
+}
+```
+
+`PaddleCheckout` props: `clientToken` (required), `environment`, `displayMode`, `theme`,
+`onCompleted(data)`, `fallback` (rendered when the URL has no valid transaction id), and `paramName`
+(the query param carrying the transaction id — must match the server's `checkoutParam`, default
+`"txn"`).
+
+`onCompleted` firing means the checkout UI finished — the subscription becomes readable in your
+database once the webhook arrives, which is usually under a second later but not instantaneous.
+Before sending the user to a page gated on that subscription, wait for it:
+
+```ts
+const { data, error } = await authClient.paddle.subscription.waitFor({ transactionId });
+if (data) router.push("/pro");
+else if (error.code === "TIMEOUT") showStillConfirmingMessage();
+```
+
+`waitFor` checks `subscription.list` immediately and then every `intervalMs` (default `500`) until a
+row with that `paddleTransactionId` appears, returning it as `data`. It gives up after `timeoutMs`
+(default `30000`) with `error.code === "TIMEOUT"`, stops at the first failed `list` call with that
+call's error, and returns `error.code === "ABORTED"` if you pass a `signal` that aborts. It only reads
+your database. One-off (non-subscription) purchases never create a row, so don't wait on those.
+
+## Managing subscriptions
+
+Read state from your own database (populated by webhooks):
+
+```ts
+const subscriptions = await authClient.paddle.subscription.list();
+// each row: { plan, status, priceId, quantity, periodEnd, cancelAtPeriodEnd, ... }
+```
+
+### Upgrades and downgrades
+
+**Yes — plan changes are supported.** There's no separate "upgrade" vs "downgrade" call: both are a
+plan (price) swap via `subscription.update`. Paddle handles the proration; you control the billing
+behavior with `prorationBillingMode`.
+
+```ts
+// Move the user to the "team" plan, charging the prorated difference now (default).
+await authClient.paddle.subscription.update({ plan: "team" });
+
+// Downgrade to "pro" but defer any credit/charge to the next billing period.
+await authClient.paddle.subscription.update({
+  plan: "pro",
+  prorationBillingMode: "prorated_next_billing_period",
+});
+
+// Switch the same plan from monthly to annual billing.
+await authClient.paddle.subscription.update({ plan: "pro", annual: true });
+```
+
+`prorationBillingMode` accepts `prorated_immediately` (default), `prorated_next_billing_period`,
+`full_immediately`, `full_next_billing_period`, and `do_not_bill`. The resulting
+`subscription.updated` webhook updates the local row and fires `onSubscriptionUpdated`.
+
+> The update reuses the subscription's **cached quantity**, so you can't change plan *and* quantity
+> in one call — do a quantity change through the Paddle API/dashboard. See
+> [Known limitations](#known-limitations-v1).
+
+### Preview a plan change
+
+`preview` takes the same body as `update` and asks Paddle what that exact change would bill, without
+making it:
+
+```ts
+const { data } = await authClient.paddle.subscription.preview({ plan: "pro", annual: true });
+// {
+//   subscriptionId: "sub_…",
+//   currencyCode: "GBP",
+//   immediate: { action: "charge", amount: "6045" }, // or "credit"; null when nothing is billed now
+//   next: { amount: "7457", billedAt: "2027-11-09T15:40:54.896Z" },
+// }
+```
+
+Amounts are Paddle's minor-unit strings, tax included, so `"6045"` is £60.45. Convert using the
+currency's own decimal places rather than assuming two, since some currencies (JPY, KRW) have none:
+
+```ts
+function formatAmount(amount: string, currency: string) {
+  const format = new Intl.NumberFormat(undefined, { style: "currency", currency });
+  const digits = format.resolvedOptions().maximumFractionDigits ?? 2;
+  return format.format(Number(amount) / 10 ** digits);
+}
+```
+
+`immediate` is `null` for the `*_next_billing_period` and `do_not_bill` modes, where any proration is
+folded into `next`. A preview is a quote, not a reservation: call `update` with the same body to apply
+it.
+
+### Cancel and restore
+
+```ts
+// Cancel at the end of the current period (access continues until then).
+await authClient.paddle.subscription.cancel(); // effectiveFrom defaults to "next_billing_period"
+
+// Cancel right now.
+await authClient.paddle.subscription.cancel({ effectiveFrom: "immediately" });
+
+// Undo a scheduled (end-of-period) cancellation or pause before it takes effect.
+await authClient.paddle.subscription.restore();
+```
+
+`restore` only works while a cancellation or pause is *scheduled*; it returns a `400` once the
+subscription has actually canceled or paused, or when nothing is scheduled.
+
+### Pause and resume
+
+```ts
+// Pause at the end of the current period (access continues until then).
+await authClient.paddle.subscription.pause(); // effectiveFrom defaults to "next_billing_period"
+
+// Pause right now.
+await authClient.paddle.subscription.pause({ effectiveFrom: "immediately" });
+
+// Resume a paused subscription right now.
+await authClient.paddle.subscription.resume();
+await authClient.paddle.subscription.resume({ onResume: "continue_existing_billing_period" });
+```
+
+`resume` only works on a subscription that is actually `paused`, and returns a `400` otherwise. To
+cancel a pause that is still scheduled, use `restore`. `onResume` is passed through to Paddle, which
+defaults to `start_new_billing_period`.
+
+Pausing revokes access and resuming grants it again, through `onRevokeAccess` / `onGrantAccess`, once
+the `subscription.paused` / `subscription.resumed` webhooks arrive.
+
+### Customer portal
+
+For self-serve management (update payment method, cancel, view invoices) hand the user a
+Paddle-hosted portal link:
+
+```ts
+const { data } = await authClient.paddle.portal({ subscriptionId: "sub_..." });
+window.location.href = data.url;
+// data.cancelUrl / data.updatePaymentMethodUrl are also returned when subscriptionId is passed
+```
+
+## Payment history and invoices
+
+Payment history is read from Paddle on each request rather than stored locally, so it includes every
+payment the customer has ever made, with no backfill, no table and no extra webhook events. It lists
+the signed-in user's `paid` and `completed` transactions, newest first:
+
+```ts
+const { data } = await authClient.paddle.transaction.list();
+// {
+//   transactions: [{
+//     id: "txn_…", status: "completed", origin: "subscription_recurring",
+//     subscriptionId: "sub_…", invoiceNumber: "325-10001",
+//     currencyCode: "GBP", total: "747", billedAt: "2026-11-09T14:57:44Z", createdAt: "…",
+//   }],
+//   nextCursor: "txn_…", // null on the last page
+// }
+
+const next = await authClient.paddle.transaction.list({ query: { cursor: data.nextCursor } });
+```
+
+`total` is a minor-unit string with tax included, the same as in [`preview`](#preview-a-plan-change).
+`origin` says why the payment happened, for example `web` for the first checkout,
+`subscription_recurring` for a renewal and `subscription_update` for a plan change.
+
+To download an invoice:
+
+```ts
+const { data } = await authClient.paddle.transaction.invoice({ transactionId: "txn_…" });
+window.location.href = data.url;
+```
+
+The URL comes from Paddle and expires, so fetch it when the user clicks rather than storing it. The
+route returns a `404` for a transaction that isn't the user's (or doesn't exist), and a `400` before
+the transaction has an invoice. Pass `disposition: "inline"` to open the PDF in the browser instead of
+downloading it.
+
+Each call makes a Paddle API request, so cache on your side if a page lists transactions on every load.
+
+## Access control
+
+The plugin fires callbacks on every access-affecting status transition — grant on
+`active`/`trialing`/`resumed`, revoke on `canceled`/`paused` (and `past_due` if `revokePastDue` is
+on). Use them to flip a flag, adjust entitlements, or send email:
+
+```ts
+paddle({
+  // ...
+  onGrantAccess: async ({ userId, subscription, reason }) => {
+    await db.user.update({ where: { id: userId }, data: { plan: subscription.plan, active: true } });
+  },
+  onRevokeAccess: async ({ userId, reason }) => {
+    await db.user.update({ where: { id: userId }, data: { active: false } });
+  },
+});
+```
+
+Or gate synchronously by reading the mirrored row — the `subscription` table holds `status`, `plan`,
+`priceId`, `periodEnd`, `cancelAtPeriodEnd`, and trial dates, so no Paddle call is needed on a
+request.
+
+By default a `past_due` subscription **keeps** access (dunning grace period) while Paddle retries
+the payment; set `revokePastDue: true` to cut access the moment a payment fails. Make every callback
+idempotent — webhooks are at-least-once (see [Known limitations](#known-limitations-v1)).
+
+## Webhook events
+
+Point a Paddle [notification destination](https://developer.paddle.com/webhooks/overview) at
+`https://your-app.com/api/auth/paddle/webhook`.
+
+**Subscribe to every `subscription.*` event.** These are the only events the plugin consumes: it
+reduces all of them into the local `subscription` table and fires the grant/revoke and lifecycle
+callbacks. Subscribing to the whole family (rather than a hand-picked subset) keeps your state
+correct — access transitions are driven by the subscription's `status`, not the event name, and it
+future-proofs you against events Paddle adds later.
+
+| Event | Why you need it |
+| --- | --- |
+| `subscription.created` | Creates the local row for a new subscription; fires `onSubscriptionCreated`. |
+| `subscription.activated` | Trial converted or first payment taken (`status: active`) → grants access. |
+| `subscription.trialing` | Subscription entered its trial (`status: trialing`) → grants access. |
+| `subscription.updated` | Plan / price / quantity / scheduled-change updates; fires `onSubscriptionUpdated`. |
+| `subscription.paused` | `status: paused` → revokes access. |
+| `subscription.resumed` | Reactivated after a pause → re-grants access. |
+| `subscription.canceled` | `status: canceled` → revokes access; fires `onSubscriptionCanceled`. |
+| `subscription.past_due` | Payment failed, Paddle is retrying. Access is kept during dunning unless `revokePastDue: true`. |
+| `subscription.imported` | Subscriptions migrated into Paddle (e.g. from Paddle Classic); reduced like any other update. |
+
+Everything else is delivered untouched to your [`onEvent`](#options) callback — the plugin does
+nothing with it on its own. Subscribe to these only if you want to handle them yourself:
+
+| Event | Typical use via `onEvent` |
+| --- | --- |
+| `transaction.completed` | Payment settled — store receipts/invoices, fulfil one-time (non-subscription) purchases. |
+| `transaction.paid` | Funds received, ahead of the transaction fully completing. |
+| `transaction.payment_failed` | A failed payment attempt — custom dunning notifications, analytics. |
+| `customer.updated` | Keep locally cached customer details (email, name) in sync. |
+| `adjustment.created` | Refunds and credits — reconcile revenue, or revoke access on a full refund. |
+
+If all you need is subscription state and access control, the `subscription.*` events alone are
+sufficient.
+
+## Options
+
+| Option | Description |
+| --- | --- |
+| `paddleClient` | A configured `@paddle/paddle-node-sdk` `Paddle` instance. Required. |
+| `webhookSecret` | Secret for the notification destination, used to verify webhook signatures. Required. |
+| `checkoutPage` | Your page that renders `<PaddleCheckout />`. Relative paths resolve against the app origin. Required. |
+| `checkoutParam` | Query param carrying the transaction id on the checkout page redirect. Default `"txn"`. |
+| `createCustomerOnSignUp` | Create a Paddle customer for every new user automatically. Default `true`. |
+| `getCustomerCreateParams` | `(data: { user }) => { name?, customData? }` — customize the params sent to `customers.create`. |
+| `onCustomerCreate` | `(data: { user, customerId }) => void` — fires once, only when a new Paddle customer is actually created (not on the conflict/link-existing path). |
+| `subscription.enabled` | Turn subscription checkout and management on. |
+| `subscription.plans` | Array of `{ name, priceId, annualPriceId?, limits? }`, or an async function returning it. Prices must already exist in Paddle. |
+| `subscription.requireEmailVerification` | Reject `/paddle/checkout` with 403 for unverified emails. Default `false`. |
+| `revokePastDue` | Revoke access when a subscription goes `past_due`. Default `false` (dunning grace period — you keep access while Paddle retries the payment). |
+| `onGrantAccess` / `onRevokeAccess` | `(data: { userId, subscription, reason }) => void` — fire on every access-affecting status transition (grant reasons: `active`, `trialing`, `resumed`; revoke reasons: `canceled`, `paused`, `past_due`). |
+| `onEvent` | `(event) => void` — catch-all for every verified webhook event, regardless of type. |
+| `subscription.onSubscriptionCreated` / `onSubscriptionUpdated` / `onSubscriptionCanceled` | Lifecycle callbacks scoped to the matching webhook event type, called with `{ userId, subscription, event }`. |
+
+## Environment variables
+
+| Variable | Where | Purpose |
+| --- | --- | --- |
+| `PADDLE_API_KEY` | Server | Authenticates the `@paddle/paddle-node-sdk` client. |
+| `PADDLE_WEBHOOK_SECRET` | Server | Verifies incoming webhook signatures (`webhookSecret`). |
+| `NEXT_PUBLIC_PADDLE_CLIENT_TOKEN` | Client | Client-side token for `<PaddleCheckout />` (safe to expose). |
+
+Use sandbox credentials with `Environment.sandbox` in development and live credentials with
+`Environment.production` in production.
+
+## Known limitations (v1)
+
+- **Concurrent webhook deliveries for the same subscription may briefly interleave.** Paddle sends
+  `subscription.created` and `subscription.activated` together; if both race to insert the row, the
+  loser re-applies its event to the winner's row, so the first insert is safe. Later updates have no
+  conditional-update primitive in better-auth's adapter interface (e.g. compare-and-swap on
+  `lastEventAt`), so two updates processed at the same time could race between read and write. The
+  stale-event guard means state self-corrects on the next event — no permanent drift, but a read in
+  the interleaving window can be briefly inconsistent.
+- **Webhook callbacks are at-least-once, not exactly-once.** Paddle retries webhook deliveries, and
+  this plugin runs your callbacks (`onSubscriptionCreated`/`onSubscriptionUpdated`/`onSubscriptionCanceled`,
+  `onGrantAccess`/`onRevokeAccess`, `onEvent`) before persisting the row, so a failed callback causes a
+  redelivery that is not treated as stale. Make every callback idempotent (safe to run twice for the
+  same event).
+- **`cancel`/`restore`/`update`/`preview`/`pause`/`resume` read the local subscription table**, which is populated by webhooks and
+  can lag behind Paddle by however long webhook delivery takes. Immediately after a checkout completes,
+  the local row may not exist yet.
+- **Plan updates reuse the locally cached quantity** (`subscriptions.update` is called with the row's
+  last-known `quantity`), so if you need to change quantity and plan in the same update, do it via the
+  Paddle API/dashboard directly rather than through `/paddle/subscription/update`.
+- **If better-auth's session `cookieCache` is enabled**, a `paddleCustomerId` written to the user record
+  moments earlier (e.g. by `getOrCreatePaddleCustomer`) may not be visible on the cached session until
+  it refreshes. This self-heals: the customer-conflict fallback in `getOrCreatePaddleCustomer` looks the
+  customer up by email if Paddle reports it already exists, so a stale cache doesn't produce duplicate
+  Paddle customers.

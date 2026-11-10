@@ -1,0 +1,77 @@
+import type { User } from "better-auth";
+import type { DBAdapter } from "better-auth/types";
+import type { PaddleOptions } from "./types";
+
+export async function getOrCreatePaddleCustomer(args: {
+  options: PaddleOptions;
+  adapter: DBAdapter;
+  user: User & { paddleCustomerId?: string | null };
+}): Promise<string> {
+  const { options, adapter, user } = args;
+  if (user.paddleCustomerId) return user.paddleCustomerId;
+
+  const paddle = options.paddleClient;
+  const extra = (await options.getCustomerCreateParams?.({ user })) ?? {};
+  let customerId: string;
+  let created = false;
+
+  try {
+    const customer = await paddle.customers.create({
+      email: user.email,
+      name: extra.name ?? user.name ?? undefined,
+      customData: { ...extra.customData, userId: user.id },
+    });
+    customerId = customer.id;
+    created = true;
+  } catch (error) {
+    // Paddle customer emails are unique — on a genuine duplicate-email conflict,
+    // link the existing customer instead of masking unrelated errors (network,
+    // rate limit, auth, etc.) behind a fallback lookup.
+    if (!isCustomerConflict(error)) throw error;
+    const existing = await findCustomerByEmail(paddle, user.email);
+    if (!existing) throw error;
+    customerId = existing;
+  }
+
+  await adapter.update({
+    model: "user",
+    where: [{ field: "id", value: user.id }],
+    update: { paddleCustomerId: customerId },
+  });
+  if (created) await options.onCustomerCreate?.({ user, customerId });
+  return customerId;
+}
+
+/**
+ * Detects Paddle's duplicate-customer-email conflict so we only fall back to
+ * an email lookup for that specific case, not for arbitrary create failures.
+ *
+ * The installed @paddle/paddle-node-sdk (v3.8.0) exposes errors via its
+ * `ApiError` class (dist/types/internal/errors/generic.d.ts), which carries
+ * `code`, `type`, and `detail` string fields sourced from the API's
+ * `ErrorDetail` response shape (dist/types/internal/types/response.d.ts) —
+ * there is no HTTP status code surfaced on the error itself. Paddle's
+ * duplicate-email error reports `code: "customer_already_exists"`. We also
+ * accept an explicit `status`/`statusCode` of 409 in case a different
+ * transport surfaces it that way, without assuming the SDK provides one.
+ */
+function isCustomerConflict(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const { code, status, statusCode } = error as {
+    code?: unknown;
+    status?: unknown;
+    statusCode?: unknown;
+  };
+  if (code === "customer_already_exists") return true;
+  return status === 409 || statusCode === 409;
+}
+
+async function findCustomerByEmail(
+  paddle: PaddleOptions["paddleClient"],
+  email: string,
+): Promise<string | null> {
+  for await (const customer of paddle.customers.list({ email: [email] }) as AsyncIterable<{ id: string }>) {
+    return customer.id;
+  }
+  return null;
+}

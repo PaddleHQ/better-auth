@@ -1,0 +1,132 @@
+import { APIError, createAuthEndpoint } from "better-auth/api";
+import { resolvePlans } from "../plans";
+import type { PaddleOptions } from "../types";
+import { reduceSubscriptionEvent, type PaddleSubscriptionPayload } from "../webhook/reducer";
+
+export const webhook = (options: PaddleOptions) =>
+  createAuthEndpoint(
+    "/paddle/webhook",
+    {
+      method: "POST",
+      metadata: { isAction: false },
+      cloneRequest: true,
+    },
+    async (ctx) => {
+      const signature = ctx.request?.headers.get("paddle-signature");
+      const rawBody = await ctx.request?.text();
+      if (!signature || !rawBody) {
+        throw new APIError("UNAUTHORIZED", { message: "Missing Paddle signature" });
+      }
+
+      let event: Awaited<ReturnType<typeof options.paddleClient.webhooks.unmarshal>>;
+      try {
+        event = await options.paddleClient.webhooks.unmarshal(rawBody, options.webhookSecret, signature);
+      } catch {
+        ctx.context.logger.warn("paddle: webhook signature verification failed");
+        throw new APIError("UNAUTHORIZED", { message: "Invalid Paddle signature" });
+      }
+
+      if (event.eventType.startsWith("subscription.")) {
+        await handleSubscriptionEvent(ctx, options, event);
+      }
+      await options.onEvent?.(event);
+      return ctx.json({ received: true });
+    },
+  );
+
+async function handleSubscriptionEvent(
+  ctx: { context: { adapter: any; logger: { warn: (msg: string) => void } } },
+  options: PaddleOptions,
+  event: { eventType: string; occurredAt: string | Date; data: unknown },
+  callbacksFired = false,
+): Promise<void> {
+  const adapter = ctx.context.adapter;
+  const data = event.data as PaddleSubscriptionPayload;
+  const plans = options.subscription ? await resolvePlans(options.subscription.plans) : [];
+  const existing = await adapter.findOne({
+    model: "subscription",
+    where: [{ field: "paddleSubscriptionId", value: data.id }],
+  });
+
+  const result = reduceSubscriptionEvent({
+    eventType: event.eventType,
+    occurredAt: typeof event.occurredAt === "string" ? event.occurredAt : event.occurredAt.toISOString(),
+    data,
+    existing,
+    plans,
+    revokePastDue: options.revokePastDue ?? false,
+  });
+  if (result.action === "skip") return;
+  if (result.action === "backfill") {
+    await adapter.update({
+      model: "subscription",
+      where: [{ field: "paddleSubscriptionId", value: data.id }],
+      update: { ...result.patch, updatedAt: new Date() },
+    });
+    return;
+  }
+
+  // Correlation fallback: resolve the user by paddleCustomerId when custom_data.userId is absent.
+  if (!result.row.referenceId) {
+    const user = await adapter.findOne({
+      model: "user",
+      where: [{ field: "paddleCustomerId", value: data.customerId }],
+    });
+    if (!user) {
+      ctx.context.logger.warn(`paddle: no user found for customer ${data.customerId}; skipping ${event.eventType}`);
+      return;
+    }
+    result.row.referenceId = user.id;
+  }
+
+  const callbackPayload = {
+    userId: result.row.referenceId,
+    subscription: result.row,
+    event: event as any,
+  };
+
+  // Callbacks run BEFORE the row (and its lastEventAt watermark) is persisted.
+  // If a callback throws, the 500 makes Paddle redeliver and the retry is NOT
+  // treated as stale, so callbacks are at-least-once — implementers must make
+  // them idempotent. Persisting first would make a failed callback unrecoverable.
+  if (!callbacksFired) {
+    if (event.eventType === "subscription.created") {
+      await options.subscription?.onSubscriptionCreated?.(callbackPayload);
+    } else if (event.eventType === "subscription.canceled") {
+      await options.subscription?.onSubscriptionCanceled?.(callbackPayload);
+    } else {
+      await options.subscription?.onSubscriptionUpdated?.(callbackPayload);
+    }
+    if (result.access) {
+      if ("grant" in result.access) {
+        await options.onGrantAccess?.({ ...callbackPayload, reason: result.access.grant });
+      } else {
+        await options.onRevokeAccess?.({ ...callbackPayload, reason: result.access.revoke });
+      }
+    }
+  }
+
+  if (existing) {
+    await adapter.update({
+      model: "subscription",
+      where: [{ field: "paddleSubscriptionId", value: data.id }],
+      update: { ...result.row, updatedAt: new Date() },
+    });
+  } else {
+    try {
+      await adapter.create({
+        model: "subscription",
+        data: { ...result.row, createdAt: new Date(), updatedAt: new Date() },
+      });
+    } catch (error) {
+      // Paddle sends created and activated together, so a parallel delivery can insert first.
+      // Re-apply this event to that row; its callbacks already fired above.
+      const winner = await adapter.findOne({
+        model: "subscription",
+        where: [{ field: "paddleSubscriptionId", value: data.id }],
+      });
+      if (!winner) throw error;
+      await handleSubscriptionEvent(ctx, options, event, true);
+    }
+  }
+}
