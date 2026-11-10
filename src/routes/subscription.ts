@@ -155,15 +155,6 @@ const planChangeBody = z.object({
   subscriptionId: z.string().optional(),
   plan: z.string(),
   annual: z.boolean().optional(),
-  prorationBillingMode: z
-    .enum([
-      "prorated_immediately",
-      "prorated_next_billing_period",
-      "full_immediately",
-      "full_next_billing_period",
-      "do_not_bill",
-    ])
-    .default("prorated_immediately"),
 });
 
 // Shared by update and preview so a preview always describes exactly the change update would make.
@@ -180,11 +171,17 @@ async function resolvePlanChange(
   if (!resolved) {
     throw new APIError("BAD_REQUEST", { message: `Unknown plan: ${ctx.body.plan}` });
   }
+  // Never taken from the request: a caller choosing do_not_bill would upgrade without paying.
+  const configured = options.subscription.prorationBillingMode ?? "prorated_immediately";
+  const prorationBillingMode =
+    typeof configured === "function"
+      ? await configured({ subscription: row, plan: resolved.plan, priceId: resolved.priceId })
+      : configured;
   return {
     row,
     request: {
       items: [{ priceId: resolved.priceId, quantity: row.quantity }],
-      prorationBillingMode: ctx.body.prorationBillingMode,
+      prorationBillingMode,
     },
   };
 }

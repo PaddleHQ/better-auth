@@ -29,6 +29,22 @@ export interface SubscriptionRow {
   updatedAt: Date;
 }
 
+export type ProrationBillingMode =
+  | "prorated_immediately"
+  | "prorated_next_billing_period"
+  | "full_immediately"
+  | "full_next_billing_period"
+  | "do_not_bill";
+
+export interface PlanChangeContext {
+  /** The local row as it is before the change. */
+  subscription: SubscriptionRow;
+  /** The plan being moved to. */
+  plan: PaddlePlan;
+  /** The price being moved to: the plan's monthly or annual price. */
+  priceId: string;
+}
+
 export type GrantReason = "active" | "trialing" | "resumed";
 export type RevokeReason = "canceled" | "paused" | "past_due";
 
@@ -54,6 +70,13 @@ export interface PaddleOptions {
     enabled: boolean;
     plans: PaddlePlan[] | (() => Promise<PaddlePlan[]>);
     requireEmailVerification?: boolean;
+    /**
+     * How plan changes are billed. Set here, never by the caller, so a user can't pick a mode that skips the charge.
+     * A function decides per change. Default: "prorated_immediately".
+     */
+    prorationBillingMode?:
+      | ProrationBillingMode
+      | ((change: PlanChangeContext) => Promise<ProrationBillingMode> | ProrationBillingMode);
     onSubscriptionCreated?: (data: AccessChangeContext & { event: EventEntity }) => Promise<void> | void;
     onSubscriptionUpdated?: (data: AccessChangeContext & { event: EventEntity }) => Promise<void> | void;
     onSubscriptionCanceled?: (data: AccessChangeContext & { event: EventEntity }) => Promise<void> | void;

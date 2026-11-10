@@ -127,8 +127,8 @@ This adds a typed `authClient.paddle.*` namespace:
 | --- | --- | --- |
 | `paddle.checkout({ plan, annual?, quantity?, customData?, disableRedirect? })` | `POST /paddle/checkout` | Create a transaction and redirect to your checkout page. |
 | `paddle.subscription.list()` | `GET /paddle/subscription/list` | List the current user's subscription rows. |
-| `paddle.subscription.update({ plan, annual?, subscriptionId?, prorationBillingMode? })` | `POST /paddle/subscription/update` | Upgrade / downgrade / switch billing cycle. |
-| `paddle.subscription.preview({ plan, annual?, subscriptionId?, prorationBillingMode? })` | `POST /paddle/subscription/preview` | Show what an `update` would charge, without making it. |
+| `paddle.subscription.update({ plan, annual?, subscriptionId? })` | `POST /paddle/subscription/update` | Upgrade / downgrade / switch billing cycle. |
+| `paddle.subscription.preview({ plan, annual?, subscriptionId? })` | `POST /paddle/subscription/preview` | Show what an `update` would charge, without making it. |
 | `paddle.subscription.cancel({ subscriptionId?, effectiveFrom? })` | `POST /paddle/subscription/cancel` | Cancel a subscription. |
 | `paddle.subscription.restore({ subscriptionId? })` | `POST /paddle/subscription/restore` | Undo a scheduled cancellation or pause. |
 | `paddle.subscription.pause({ subscriptionId?, effectiveFrom? })` | `POST /paddle/subscription/pause` | Pause a subscription. |
@@ -211,29 +211,43 @@ const subscriptions = await authClient.paddle.subscription.list();
 // each row: { plan, status, priceId, quantity, periodEnd, cancelAtPeriodEnd, ... }
 ```
 
+`plan` is the name of the configured plan that owns the subscription's current price, so it follows
+upgrades and downgrades. It is `null` when the price isn't in `subscription.plans`. Gate features on
+`plan` (or `priceId`) as well as `status`: an `active` row only means the customer is paying for
+something in your Paddle catalog.
+
 ### Upgrades and downgrades
 
 **Yes — plan changes are supported.** There's no separate "upgrade" vs "downgrade" call: both are a
-plan (price) swap via `subscription.update`. Paddle handles the proration; you control the billing
-behavior with `prorationBillingMode`.
+plan (price) swap via `subscription.update`. Paddle handles the proration.
 
 ```ts
-// Move the user to the "team" plan, charging the prorated difference now (default).
+// Move the user to the "team" plan.
 await authClient.paddle.subscription.update({ plan: "team" });
-
-// Downgrade to "pro" but defer any credit/charge to the next billing period.
-await authClient.paddle.subscription.update({
-  plan: "pro",
-  prorationBillingMode: "prorated_next_billing_period",
-});
 
 // Switch the same plan from monthly to annual billing.
 await authClient.paddle.subscription.update({ plan: "pro", annual: true });
 ```
 
-`prorationBillingMode` accepts `prorated_immediately` (default), `prorated_next_billing_period`,
-`full_immediately`, `full_next_billing_period`, and `do_not_bill`. The resulting
-`subscription.updated` webhook updates the local row and fires `onSubscriptionUpdated`.
+The resulting `subscription.updated` webhook updates the local row and fires `onSubscriptionUpdated`.
+
+How the change is billed is set on the server with `subscription.prorationBillingMode`, not by the
+caller, because a mode like `do_not_bill` would let a user upgrade without paying. It accepts
+`prorated_immediately` (default), `prorated_next_billing_period`, `full_immediately`,
+`full_next_billing_period` and `do_not_bill`, or a function that picks one per change:
+
+```ts
+subscription: {
+  enabled: true,
+  plans,
+  // Charge upgrades now; let downgrades take effect on the next bill.
+  prorationBillingMode: ({ subscription, priceId }) =>
+    isUpgrade(subscription.priceId, priceId) ? "prorated_immediately" : "prorated_next_billing_period",
+}
+```
+
+The function receives the local `subscription` row as it is before the change, the `plan` being moved
+to and its `priceId`. `isUpgrade` is yours to write: the plugin doesn't know how your prices rank.
 
 > The update reuses the subscription's **cached quantity**, so you can't change plan *and* quantity
 > in one call — do a quantity change through the Paddle API/dashboard. See
@@ -265,8 +279,8 @@ function formatAmount(amount: string, currency: string) {
 }
 ```
 
-`immediate` is `null` for the `*_next_billing_period` and `do_not_bill` modes, where any proration is
-folded into `next`. A preview is a quote, not a reservation: call `update` with the same body to apply
+`immediate` is `null` when `subscription.prorationBillingMode` is a `*_next_billing_period` mode or
+`do_not_bill`, where any proration is folded into `next`. A preview is a quote, not a reservation: call `update` with the same body to apply
 it.
 
 ### Cancel and restore
@@ -431,6 +445,7 @@ sufficient.
 | `onCustomerCreate` | `(data: { user, customerId }) => void` — fires once, only when a new Paddle customer is actually created (not on the conflict/link-existing path). |
 | `subscription.enabled` | Turn subscription checkout and management on. |
 | `subscription.plans` | Array of `{ name, priceId, annualPriceId?, limits? }`, or an async function returning it. Prices must already exist in Paddle. |
+| `subscription.prorationBillingMode` | How plan changes are billed: a Paddle proration mode, or `({ subscription, plan, priceId }) => mode` to decide per change. Server-side only. Default `"prorated_immediately"`. |
 | `subscription.requireEmailVerification` | Reject `/paddle/checkout` with 403 for unverified emails. Default `false`. |
 | `revokePastDue` | Revoke access when a subscription goes `past_due`. Default `false` (dunning grace period — you keep access while Paddle retries the payment). |
 | `onGrantAccess` / `onRevokeAccess` | `(data: { userId, subscription, reason }) => void` — fire on every access-affecting status transition (grant reasons: `active`, `trialing`, `resumed`; revoke reasons: `canceled`, `paused`, `past_due`). |

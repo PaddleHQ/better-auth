@@ -136,9 +136,23 @@ describe("reduceSubscriptionEvent", () => {
     });
   });
 
-  it("falls back to price-id plan lookup when custom_data has no plan", () => {
+  it("maps the price id to its plan when custom_data has no plan", () => {
     const result = reduce({ data: payload({ customData: { userId: "user_1" } }) });
     expect(result).toMatchObject({ row: { plan: "pro" } });
+  });
+
+  it("follows the price after a plan change, even though custom_data still names the old plan", () => {
+    const result = reduce({
+      eventType: "subscription.updated",
+      plans: [...plans, { name: "team", priceId: "pri_team" }],
+      data: payload({ items: [{ price: { id: "pri_team" }, quantity: 1 }] }),
+    });
+    expect(result).toMatchObject({ row: { plan: "team", priceId: "pri_team" } });
+  });
+
+  it("leaves plan null for a price that isn't a configured plan, whatever custom_data claims", () => {
+    const result = reduce({ data: payload({ items: [{ price: { id: "pri_unlisted" }, quantity: 1 }] }) });
+    expect(result).toMatchObject({ row: { plan: null, priceId: "pri_unlisted" } });
   });
 
   it("maps trial dates from the first item", () => {
