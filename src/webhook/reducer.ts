@@ -60,10 +60,12 @@ export function reduceSubscriptionEvent(args: {
   }
 
   const { data } = args;
-  const customData = (data.customData ?? {}) as { userId?: string; plan?: string };
+  const customData = (data.customData ?? {}) as { userId?: string };
   const item = data.items?.[0];
   const priceId = item?.price?.id ?? null;
-  const plan = customData.plan ?? (priceId ? planNameByPriceId(args.plans, priceId) : null);
+  // The price is what's billed. custom_data.plan is fixed at checkout, so it goes stale on a plan
+  // change, and a checkout opened outside this plugin can set it to anything.
+  const plan = priceId ? planNameByPriceId(args.plans, priceId) : null;
 
   const row: UpsertRow = {
     plan,

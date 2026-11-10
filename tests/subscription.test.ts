@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createTestAuth } from "./helpers/test-auth";
 
+const PLANS = [{ name: "pro", priceId: "pri_monthly", annualPriceId: "pri_annual" }];
+
 async function seedSubscription(db: Record<string, any[]>, userId: string, overrides: Record<string, any> = {}) {
   db.subscription.push({
     id: `local_${db.subscription.length + 1}`,
@@ -150,7 +152,61 @@ describe("subscription verbs", () => {
     expect(mock.subscriptions.resume).not.toHaveBeenCalled();
   });
 
-  it("updates the plan with a proration mode", async () => {
+  it("ignores a proration mode sent by the caller, so a user can't pick one that skips the charge", async () => {
+    const { auth, db, mock, signUp } = createTestAuth();
+    const { headers, user } = await signUp();
+    await seedSubscription(db, user.id);
+    await auth.api.paddleSubscriptionUpdate({
+      body: { plan: "pro", annual: true, prorationBillingMode: "do_not_bill" } as any,
+      headers,
+    });
+    expect(mock.subscriptions.update).toHaveBeenCalledWith("sub_1", {
+      items: [{ priceId: "pri_annual", quantity: 1 }],
+      prorationBillingMode: "prorated_immediately",
+    });
+  });
+
+  it("bills plan changes with the proration mode configured on the server", async () => {
+    const { auth, db, mock, signUp } = createTestAuth({
+      subscription: { enabled: true, plans: PLANS, prorationBillingMode: "full_next_billing_period" },
+    });
+    const { headers, user } = await signUp();
+    await seedSubscription(db, user.id);
+    await auth.api.paddleSubscriptionUpdate({ body: { plan: "pro", annual: true }, headers });
+    expect(mock.subscriptions.update).toHaveBeenCalledWith("sub_1", {
+      items: [{ priceId: "pri_annual", quantity: 1 }],
+      prorationBillingMode: "full_next_billing_period",
+    });
+  });
+
+  it("resolves the proration mode per change when it is configured as a function", async () => {
+    const seen: any[] = [];
+    const { auth, db, mock, signUp } = createTestAuth({
+      subscription: {
+        enabled: true,
+        plans: PLANS,
+        prorationBillingMode: (change) => {
+          seen.push(change);
+          return change.subscription.status === "trialing" ? "do_not_bill" : "prorated_immediately";
+        },
+      },
+    });
+    const { headers, user } = await signUp();
+    await seedSubscription(db, user.id, { status: "trialing" });
+    await auth.api.paddleSubscriptionUpdate({ body: { plan: "pro", annual: true }, headers });
+    expect(mock.subscriptions.update).toHaveBeenCalledWith(
+      "sub_1",
+      expect.objectContaining({ prorationBillingMode: "do_not_bill" }),
+    );
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({
+      subscription: { referenceId: user.id, paddleSubscriptionId: "sub_1", priceId: "pri_monthly" },
+      plan: { name: "pro" },
+      priceId: "pri_annual",
+    });
+  });
+
+  it("updates the plan with the default proration mode", async () => {
     const { auth, db, mock, signUp } = createTestAuth();
     const { headers, user } = await signUp();
     await seedSubscription(db, user.id);
@@ -195,7 +251,9 @@ describe("subscription verbs", () => {
   });
 
   it("returns no immediate amount when the change is billed at the next period", async () => {
-    const { auth, db, mock, signUp } = createTestAuth();
+    const { auth, db, mock, signUp } = createTestAuth({
+      subscription: { enabled: true, plans: PLANS, prorationBillingMode: "prorated_next_billing_period" },
+    });
     const { headers, user } = await signUp();
     await seedSubscription(db, user.id);
     mock.subscriptions.previewUpdate.mockResolvedValueOnce({
@@ -205,10 +263,7 @@ describe("subscription verbs", () => {
       nextTransaction: { details: { totals: { grandTotal: "4150" } } },
       updateSummary: { result: { action: "charge", amount: "1250", currencyCode: "USD" } },
     });
-    const res = await auth.api.paddleSubscriptionPreview({
-      body: { plan: "pro", annual: true, prorationBillingMode: "prorated_next_billing_period" },
-      headers,
-    });
+    const res = await auth.api.paddleSubscriptionPreview({ body: { plan: "pro", annual: true }, headers });
     expect(mock.subscriptions.previewUpdate).toHaveBeenCalledWith(
       "sub_1",
       expect.objectContaining({ prorationBillingMode: "prorated_next_billing_period" }),

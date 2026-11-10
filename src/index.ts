@@ -16,7 +16,13 @@ import { webhook } from "./routes/webhook";
 import { getSchema } from "./schema";
 import type { PaddleOptions } from "./types";
 
-export type { PaddleOptions, PaddlePlan, SubscriptionRow } from "./types";
+export type {
+  PaddleOptions,
+  PaddlePlan,
+  PlanChangeContext,
+  ProrationBillingMode,
+  SubscriptionRow,
+} from "./types";
 export type { SubscriptionPreviewResult } from "./routes/subscription";
 export type { TransactionListResult, TransactionSummary } from "./routes/transaction";
 
