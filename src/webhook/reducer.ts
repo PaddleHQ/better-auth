@@ -101,7 +101,9 @@ function accessChange(
     if (previous === "paused") return { grant: "resumed" };
     return { grant: next === "trialing" ? "trialing" : "active" };
   }
-  if (!GRANTED.has(next) && GRANTED.has(previous ?? "")) {
+  // In the dunning grace period a past_due subscription still has access, so leaving it must revoke.
+  const hadAccess = GRANTED.has(previous ?? "") || (previous === "past_due" && !revokePastDue);
+  if (!GRANTED.has(next) && hadAccess) {
     if (next === "canceled") return { revoke: "canceled" };
     if (next === "paused") return { revoke: "paused" };
     if (next === "past_due") return revokePastDue ? { revoke: "past_due" } : null;

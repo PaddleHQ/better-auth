@@ -10,6 +10,17 @@ describe("POST /paddle/portal", () => {
     expect(res.url).toBe("https://customer-portal.paddle.com/overview");
   });
 
+  it("opens no portal for an unverified sign-up whose email matches an existing Paddle customer", async () => {
+    const { auth, db, mock, signUp } = createTestAuth();
+    mock.customers.create.mockRejectedValue(
+      Object.assign(new Error("conflict"), { code: "customer_already_exists" }),
+    );
+    const { headers, user } = await signUp("dupe@example.com");
+    expect(db.user.find((u) => u.id === user.id).paddleCustomerId).toBeFalsy();
+    await expect(auth.api.paddlePortal({ body: {}, headers })).rejects.toMatchObject({ status: "FORBIDDEN" });
+    expect(mock.customerPortalSessions.create).not.toHaveBeenCalled();
+  });
+
   it("includes per-subscription deep links when subscriptionId is passed", async () => {
     const { auth, mock, signUp } = createTestAuth();
     const { headers } = await signUp();
