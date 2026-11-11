@@ -73,4 +73,61 @@ describe("POST /paddle/checkout", () => {
       status: "FORBIDDEN",
     });
   });
+
+  it.each(["active", "trialing", "past_due", "paused"])(
+    "refuses a second checkout while the user has a %s subscription",
+    async (status) => {
+      const { auth, db, mock, signUp } = createTestAuth();
+      const { headers, user } = await signUp();
+      seedSubscription(db, user.id, status);
+      await expect(auth.api.paddleCheckout({ body: { plan: "pro" }, headers })).rejects.toMatchObject({
+        status: "BAD_REQUEST",
+        body: { code: "ALREADY_SUBSCRIBED" },
+      });
+      expect(mock.transactions.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it("allows checkout again once the earlier subscription is canceled", async () => {
+    const { auth, db, mock, signUp } = createTestAuth();
+    const { headers, user } = await signUp();
+    seedSubscription(db, user.id, "canceled");
+    await auth.api.paddleCheckout({ body: { plan: "pro" }, headers });
+    expect(mock.transactions.create).toHaveBeenCalledOnce();
+  });
+
+  it("allows a second checkout when allowMultipleSubscriptions is set", async () => {
+    const { auth, db, mock, signUp } = createTestAuth({
+      subscription: {
+        enabled: true,
+        plans: [{ name: "pro", priceId: "pri_monthly", annualPriceId: "pri_annual" }],
+        allowMultipleSubscriptions: true,
+      },
+    });
+    const { headers, user } = await signUp();
+    seedSubscription(db, user.id, "active");
+    await auth.api.paddleCheckout({ body: { plan: "pro" }, headers });
+    expect(mock.transactions.create).toHaveBeenCalledOnce();
+  });
+
+  it("is not blocked by another user's subscription", async () => {
+    const { auth, db, mock, signUp } = createTestAuth();
+    const { headers } = await signUp();
+    seedSubscription(db, "someone_else", "active");
+    await auth.api.paddleCheckout({ body: { plan: "pro" }, headers });
+    expect(mock.transactions.create).toHaveBeenCalledOnce();
+  });
 });
+
+function seedSubscription(db: Record<string, any[]>, userId: string, status: string) {
+  db.subscription.push({
+    id: `local_${db.subscription.length + 1}`,
+    referenceId: userId,
+    paddleCustomerId: "ctm_new",
+    paddleSubscriptionId: `sub_${db.subscription.length + 1}`,
+    plan: "pro",
+    priceId: "pri_monthly",
+    status,
+    quantity: 1,
+  });
+}

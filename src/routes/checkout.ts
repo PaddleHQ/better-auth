@@ -33,6 +33,19 @@ export const checkout = (options: PaddleOptions) =>
       if (!resolved) {
         throw new APIError("BAD_REQUEST", { message: `Unknown plan: ${ctx.body.plan}` });
       }
+      if (!options.subscription.allowMultipleSubscriptions) {
+        const subscriptions: Array<{ status: string }> = await ctx.context.adapter.findMany({
+          model: "subscription",
+          where: [{ field: "referenceId", value: user.id }],
+        });
+        // A second checkout would start a second subscription and bill the user twice.
+        if (subscriptions.some((subscription) => subscription.status !== "canceled")) {
+          throw new APIError("BAD_REQUEST", {
+            message: "You already have a subscription. Change its plan instead of starting a new checkout.",
+            code: "ALREADY_SUBSCRIBED",
+          });
+        }
+      }
       const customerId = await getOrCreatePaddleCustomer({
         options,
         adapter: ctx.context.adapter,
