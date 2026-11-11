@@ -119,6 +119,11 @@ Each user gets a Paddle customer at sign-up, with the id stored in `user.paddleC
 `createCustomerOnSignUp: false` it is created on the user's first `checkout` or `portal` call instead.
 The plugin tags every customer it creates with the user's id in `custom_data.userId`.
 
+When a user's email changes in your app, the plugin updates the email on their Paddle customer, so
+Paddle's emails follow the user and the old address is free for whoever signs up with it next. The
+user's name is not synced. If Paddle rejects the change, for example because another customer already
+has that address, the plugin logs the error and the user's change still goes through.
+
 ### Linking an existing customer
 
 Paddle allows one customer per email, so when Paddle already has a customer for the user's email the
@@ -149,9 +154,9 @@ if (error?.code === "CUSTOMER_HELD_BY_ANOTHER_USER") showContactSupportMessage()
   has no existing Paddle customer never sees this. To keep unverified users from reaching checkout at
   all, turn on Better Auth's email verification (`emailVerification.sendOnSignUp` and
   `emailAndPassword.requireEmailVerification`).
-- **`CUSTOMER_HELD_BY_ANOTHER_USER`**: the user can't fix this themselves. It usually means the other
-  account changed its email in your app while its Paddle customer kept the old address (see
-  [Known limitations](#known-limitations-v1)). Update that customer's email in Paddle, and the new
+- **`CUSTOMER_HELD_BY_ANOTHER_USER`**: the user can't fix this themselves. It means the other
+  account's Paddle customer still has this address although the account no longer uses it, for example
+  because an email change failed to reach Paddle. Update that customer's email in Paddle, and the new
   user then gets a customer of their own.
 
 In development the unverified case shows up after a database reset: the old Paddle customer still
@@ -538,12 +543,10 @@ Use sandbox credentials with `Environment.sandbox` in development and live crede
   it refreshes. This self-heals: the customer-conflict fallback in `getOrCreatePaddleCustomer` looks the
   customer up by email if Paddle reports it already exists and returns it because this user already
   holds it, so a stale cache doesn't produce duplicate Paddle customers.
-- **Email changes aren't synced to Paddle.** When a user changes their email in your app, their Paddle
-  customer keeps the old address. Paddle keeps emailing them there, and anyone who later signs up with
-  the old address gets `CUSTOMER_HELD_BY_ANOTHER_USER` (see
-  [Linking an existing customer](#linking-an-existing-customer)). To keep them in sync, call
-  `paddleClient.customers.update(customerId, { email })` from a `databaseHooks.user.update.after`
-  hook.
+- **Email sync is one-way and not retried.** An email changed in your app is pushed to Paddle once.
+  If that call fails, the Paddle customer keeps the old address until the user is next updated. An
+  email changed in Paddle is not copied back to your app. The sync also reads the customer from Paddle
+  on every user update, whatever field changed.
 - **Deleting a user doesn't touch Paddle.** The Paddle customer and any subscription stay, and the
   subscription keeps billing. Cancel it before the user is deleted, for example in Better Auth's
   `user.deleteUser.beforeDelete`.

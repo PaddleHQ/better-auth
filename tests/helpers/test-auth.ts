@@ -17,6 +17,7 @@ export function createTestAuth(overrides: Partial<PaddleOptions> = {}) {
     baseURL: "http://localhost:3000",
     secret: "better-auth-test-secret",
     emailAndPassword: { enabled: true },
+    user: { changeEmail: { enabled: true, updateEmailWithoutVerification: true } },
     database: withUniqueSubscriptions(memoryAdapter(db), db),
     plugins: [
       paddle({
