@@ -61,7 +61,7 @@ export async function syncCustomerEmail(args: {
  * Detects Paddle's duplicate-customer-email conflict so we only fall back to
  * an email lookup for that specific case, not for arbitrary create failures.
  *
- * The installed @paddle/paddle-node-sdk (v3.8.0) exposes errors via its
+ * @paddle/paddle-node-sdk exposes errors via its
  * `ApiError` class (dist/types/internal/errors/generic.d.ts), which carries
  * `code`, `type`, and `detail` string fields sourced from the API's
  * `ErrorDetail` response shape (dist/types/internal/types/response.d.ts) —
