@@ -27,6 +27,8 @@ export function createMockPaddle(): { paddle: Paddle; mock: Record<string, any> 
   const mock = {
     customers: {
       create: vi.fn(async (body: { email: string }) => ({ id: "ctm_new", email: body.email })),
+      get: vi.fn(async (id: string) => ({ id, email: "jed@example.com" })),
+      update: vi.fn(async (id: string, body: { email?: string }) => ({ id, ...body })),
       list: vi.fn((_q: unknown) => ({
         async *[Symbol.asyncIterator]() {
           yield { id: "ctm_existing", email: "dupe@example.com" };

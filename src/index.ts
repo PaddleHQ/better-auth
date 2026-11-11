@@ -1,5 +1,5 @@
 import type { BetterAuthPlugin } from "better-auth";
-import { getOrCreatePaddleCustomer } from "./customer";
+import { getOrCreatePaddleCustomer, syncCustomerEmail } from "./customer";
 import { checkout } from "./routes/checkout";
 import { portal } from "./routes/portal";
 import {
@@ -42,6 +42,15 @@ export const paddle = (options: PaddleOptions) => {
                     await getOrCreatePaddleCustomer({ options, adapter: ctx.adapter, user });
                   } catch (error) {
                     ctx.logger.error("paddle: failed to create customer on signup", error);
+                  }
+                },
+              },
+              update: {
+                after: async (user) => {
+                  try {
+                    await syncCustomerEmail({ options, user });
+                  } catch (error) {
+                    ctx.logger.error("paddle: failed to sync customer email", error);
                   }
                 },
               },

@@ -44,6 +44,19 @@ export async function getOrCreatePaddleCustomer(args: {
   return customerId;
 }
 
+/** A stale address misdirects Paddle's emails and blocks whoever signs up with it next. */
+export async function syncCustomerEmail(args: {
+  options: PaddleOptions;
+  user: User & { paddleCustomerId?: string | null };
+}): Promise<void> {
+  const { options, user } = args;
+  if (!user.paddleCustomerId) return;
+  const paddle = options.paddleClient;
+  const customer = await paddle.customers.get(user.paddleCustomerId);
+  if (customer.email === user.email) return;
+  await paddle.customers.update(user.paddleCustomerId, { email: user.email });
+}
+
 /**
  * Detects Paddle's duplicate-customer-email conflict so we only fall back to
  * an email lookup for that specific case, not for arbitrary create failures.
