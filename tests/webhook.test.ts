@@ -193,7 +193,7 @@ describe("POST /paddle/webhook", () => {
     expect(db.subscription[0].paddleTransactionId).toBe("txn_origin");
   });
 
-  it("backfills the transaction id from a subscription.created that arrives after a newer event", async () => {
+  it("fires onSubscriptionCreated once when subscription.created arrives after a newer event", async () => {
     const onSubscriptionCreated = vi.fn();
     const onGrantAccess = vi.fn();
     const { auth, db, mock, signUp } = createTestAuth({
@@ -219,8 +219,18 @@ describe("POST /paddle/webhook", () => {
     expect(res.status).toBe(200);
     expect(db.subscription).toHaveLength(1);
     expect(db.subscription[0]).toMatchObject({ status: "active", paddleTransactionId: "txn_origin" });
-    expect(onSubscriptionCreated).not.toHaveBeenCalled();
+    expect(onSubscriptionCreated).toHaveBeenCalledOnce();
+    expect(onSubscriptionCreated).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: user.id,
+        subscription: expect.objectContaining({ status: "active", paddleTransactionId: "txn_origin" }),
+      }),
+    );
     expect(onGrantAccess).toHaveBeenCalledOnce();
+
+    mock.webhooks.unmarshal.mockResolvedValueOnce(lateCreated);
+    await auth.handler(webhookRequest(JSON.stringify(lateCreated)));
+    expect(onSubscriptionCreated).toHaveBeenCalledOnce();
   });
 
   it("recovers when a concurrent delivery inserts the row first (created and activated share occurred_at)", async () => {

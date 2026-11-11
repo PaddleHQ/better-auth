@@ -51,7 +51,7 @@ export function reduceSubscriptionEvent(args: {
         : new Date(args.existing.lastEventAt as any);
     if (last >= occurredAt) {
       // Only subscription.created carries transaction_id, and it can land after
-      // subscription.activated, so salvage the id without replaying the event.
+      // a newer event, so salvage the id without overwriting the newer state.
       if (args.data.transactionId && !args.existing.paddleTransactionId) {
         return { action: "backfill", patch: { paddleTransactionId: args.data.transactionId } };
       }
