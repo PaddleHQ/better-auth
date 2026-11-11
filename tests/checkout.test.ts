@@ -10,7 +10,7 @@ describe("POST /paddle/checkout", () => {
       expect.objectContaining({
         items: [{ priceId: "pri_monthly", quantity: 1 }],
         customerId: "ctm_new",
-        customData: expect.objectContaining({ userId: user.id, plan: "pro" }),
+        customData: { userId: user.id },
       }),
     );
     expect(res).toEqual({

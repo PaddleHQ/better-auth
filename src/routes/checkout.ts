@@ -42,7 +42,7 @@ export const checkout = (options: PaddleOptions) =>
         options.paddleClient.transactions.create({
           items: [{ priceId: resolved.priceId, quantity: ctx.body.quantity }],
           customerId,
-          customData: { ...ctx.body.customData, userId: user.id, plan: resolved.plan.name },
+          customData: { ...ctx.body.customData, userId: user.id },
         }),
       );
       return ctx.json({
