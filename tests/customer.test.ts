@@ -2,8 +2,18 @@ import { describe, expect, it, vi } from "vitest";
 import { getOrCreatePaddleCustomer } from "../src/customer";
 import { createMockPaddle } from "./helpers/mock-paddle";
 
-function fakeAdapter() {
-  return { update: vi.fn(async () => null) } as any;
+function fakeAdapter(holder: { id: string } | null = null) {
+  return { update: vi.fn(async () => null), findOne: vi.fn(async () => holder) } as any;
+}
+
+/** Makes the next customers.create conflict, with `existing` as the customer Paddle already has for the email. */
+function conflictWith(mock: Record<string, any>, existing: { id: string; customData?: Record<string, unknown> | null }) {
+  mock.customers.create.mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "customer_already_exists" }));
+  mock.customers.list.mockReturnValueOnce({
+    async *[Symbol.asyncIterator]() {
+      yield existing;
+    },
+  });
 }
 const baseUser = { id: "user_1", email: "jed@example.com", name: "Jed" } as any;
 
@@ -40,7 +50,7 @@ describe("getOrCreatePaddleCustomer", () => {
     );
   });
 
-  it("falls back to email lookup when create conflicts", async () => {
+  it("links the existing customer when create conflicts and the email is verified", async () => {
     const { paddle, mock } = createMockPaddle();
     mock.customers.create.mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "customer_already_exists" }));
     const adapter = fakeAdapter();
@@ -48,7 +58,7 @@ describe("getOrCreatePaddleCustomer", () => {
     const id = await getOrCreatePaddleCustomer({
       options: opts(paddle, { onCustomerCreate }),
       adapter,
-      user: baseUser,
+      user: { ...baseUser, emailVerified: true },
     });
     expect(id).toBe("ctm_existing");
     expect(adapter.update).toHaveBeenCalledWith(
@@ -59,6 +69,58 @@ describe("getOrCreatePaddleCustomer", () => {
       }),
     );
     expect(onCustomerCreate).not.toHaveBeenCalled();
+  });
+
+  it("refuses to link an existing customer while the email is unverified", async () => {
+    const { paddle, mock } = createMockPaddle();
+    conflictWith(mock, { id: "ctm_existing", customData: null });
+    const adapter = fakeAdapter();
+    await expect(
+      getOrCreatePaddleCustomer({ options: opts(paddle), adapter, user: { ...baseUser, emailVerified: false } }),
+    ).rejects.toMatchObject({
+      status: "FORBIDDEN",
+      body: expect.objectContaining({ code: "EMAIL_VERIFICATION_REQUIRED" }),
+    });
+    expect(adapter.update).not.toHaveBeenCalled();
+  });
+
+  it("refuses to link a customer another user already holds, even with a verified email", async () => {
+    const { paddle, mock } = createMockPaddle();
+    conflictWith(mock, { id: "ctm_existing", customData: null });
+    const adapter = fakeAdapter({ id: "user_2" });
+    await expect(
+      getOrCreatePaddleCustomer({ options: opts(paddle), adapter, user: { ...baseUser, emailVerified: true } }),
+    ).rejects.toMatchObject({
+      status: "FORBIDDEN",
+      body: expect.objectContaining({ code: "CUSTOMER_HELD_BY_ANOTHER_USER" }),
+    });
+    expect(adapter.findOne).toHaveBeenCalledWith({
+      model: "user",
+      where: [{ field: "paddleCustomerId", value: "ctm_existing" }],
+    });
+    expect(adapter.update).not.toHaveBeenCalled();
+  });
+
+  it("links a customer already tagged with this user's id without a verified email", async () => {
+    const { paddle, mock } = createMockPaddle();
+    conflictWith(mock, { id: "ctm_mine", customData: { userId: "user_1" } });
+    const id = await getOrCreatePaddleCustomer({
+      options: opts(paddle),
+      adapter: fakeAdapter(),
+      user: { ...baseUser, emailVerified: false },
+    });
+    expect(id).toBe("ctm_mine");
+  });
+
+  it("returns the customer this user already holds when the session copy is stale", async () => {
+    const { paddle, mock } = createMockPaddle();
+    conflictWith(mock, { id: "ctm_held", customData: null });
+    const id = await getOrCreatePaddleCustomer({
+      options: opts(paddle),
+      adapter: fakeAdapter({ id: "user_1" }),
+      user: { ...baseUser, emailVerified: false },
+    });
+    expect(id).toBe("ctm_held");
   });
 
   it("rethrows non-conflict errors without falling back to email lookup", async () => {

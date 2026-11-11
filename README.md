@@ -12,6 +12,7 @@ checkout — no default payment link required.
 - [Prerequisites](#prerequisites)
 - [Install](#install)
 - [Server setup](#server-setup)
+- [Paddle customers](#paddle-customers)
 - [Client setup](#client-setup)
 - [Checkout](#checkout)
 - [Managing subscriptions](#managing-subscriptions)
@@ -112,6 +113,50 @@ subscribe to.
 For production, construct the client with `{ environment: Environment.production }` and use your
 live credentials.
 
+## Paddle customers
+
+Each user gets a Paddle customer at sign-up, with the id stored in `user.paddleCustomerId`. With
+`createCustomerOnSignUp: false` it is created on the user's first `checkout` or `portal` call instead.
+The plugin tags every customer it creates with the user's id in `custom_data.userId`.
+
+### Linking an existing customer
+
+Paddle allows one customer per email, so when Paddle already has a customer for the user's email the
+plugin can't create a second one. It links the existing customer instead. Linking hands over that
+customer's portal, invoices and saved payment methods, and a matching email alone doesn't prove the
+user owns them: sign-up doesn't verify the address, and addresses get reused. The plugin decides in
+this order:
+
+| The existing customer | Result |
+| --- | --- |
+| is already stored on this user | Linked. |
+| is stored on another user in your app | `403` with code `CUSTOMER_HELD_BY_ANOTHER_USER`. |
+| is tagged with this user's id in `custom_data.userId` | Linked, whether or not the email is verified. |
+| is none of the above, and the user's email is verified | Linked. |
+| is none of the above, and the user's email is unverified | `403` with code `EMAIL_VERIFICATION_REQUIRED`. |
+
+`checkout` and `portal` return the `403`. The sign-up hook only logs it, so sign-up itself always
+succeeds and the user meets the error on their first `checkout` or `portal` call. Nothing is stored
+when linking is refused, so the same call works once the cause is fixed:
+
+```ts
+const { error } = await authClient.paddle.checkout({ plan: "pro" });
+if (error?.code === "EMAIL_VERIFICATION_REQUIRED") showVerifyEmailPrompt();
+if (error?.code === "CUSTOMER_HELD_BY_ANOTHER_USER") showContactSupportMessage();
+```
+
+- **`EMAIL_VERIFICATION_REQUIRED`**: the user verifies their email and tries again. A user whose email
+  has no existing Paddle customer never sees this. To keep unverified users from reaching checkout at
+  all, turn on Better Auth's email verification (`emailVerification.sendOnSignUp` and
+  `emailAndPassword.requireEmailVerification`).
+- **`CUSTOMER_HELD_BY_ANOTHER_USER`**: the user can't fix this themselves. It usually means the other
+  account changed its email in your app while its Paddle customer kept the old address (see
+  [Known limitations](#known-limitations-v1)). Update that customer's email in Paddle, and the new
+  user then gets a customer of their own.
+
+In development the unverified case shows up after a database reset: the old Paddle customer still
+owns the email, so sign up with a fresh address (`you+2@example.com`) or verify the email.
+
 ## Client setup
 
 ```ts
@@ -148,6 +193,9 @@ Kick off checkout from your pricing page:
 ```ts
 await authClient.paddle.checkout({ plan: "pro" }); // navigates to /checkout?txn=txn_...
 ```
+
+`checkout` returns a `403` when the user's email matches a Paddle customer the plugin won't link; see
+[Linking an existing customer](#linking-an-existing-customer).
 
 Better Auth's client follows the `{ url, redirect: true }` response automatically. To open checkout
 on the current page instead, pass `disableRedirect: true` and hand the transaction id to
@@ -392,7 +440,9 @@ Or gate synchronously by reading the mirrored row — the `subscription` table h
 request.
 
 By default a `past_due` subscription **keeps** access (dunning grace period) while Paddle retries
-the payment; set `revokePastDue: true` to cut access the moment a payment fails. Make every callback
+the payment; set `revokePastDue: true` to cut access the moment a payment fails. If the retries run
+out and Paddle cancels or pauses the subscription, `onRevokeAccess` fires then. With
+`revokePastDue: true` access is already gone by that point, so it doesn't fire again. Make every callback
 idempotent — webhooks are at-least-once (see [Known limitations](#known-limitations-v1)).
 
 ## Webhook events
@@ -442,11 +492,11 @@ sufficient.
 | `checkoutParam` | Query param carrying the transaction id on the checkout page redirect. Default `"txn"`. |
 | `createCustomerOnSignUp` | Create a Paddle customer for every new user automatically. Default `true`. |
 | `getCustomerCreateParams` | `(data: { user }) => { name?, customData? }` — customize the params sent to `customers.create`. |
-| `onCustomerCreate` | `(data: { user, customerId }) => void` — fires once, only when a new Paddle customer is actually created (not on the conflict/link-existing path). |
+| `onCustomerCreate` | `(data: { user, customerId }) => void` — fires once, only when a new Paddle customer is actually created (not when an [existing customer is linked](#linking-an-existing-customer)). |
 | `subscription.enabled` | Turn subscription checkout and management on. |
 | `subscription.plans` | Array of `{ name, priceId, annualPriceId?, limits? }`, or an async function returning it. Prices must already exist in Paddle. |
 | `subscription.prorationBillingMode` | How plan changes are billed: a Paddle proration mode, or `({ subscription, plan, priceId }) => mode` to decide per change. Server-side only. Default `"prorated_immediately"`. |
-| `subscription.requireEmailVerification` | Reject `/paddle/checkout` with 403 for unverified emails. Default `false`. |
+| `subscription.requireEmailVerification` | Reject `/paddle/checkout` with 403 for unverified emails. Default `false`. Linking an [existing customer](#linking-an-existing-customer) needs a verified email whatever this is set to. |
 | `revokePastDue` | Revoke access when a subscription goes `past_due`. Default `false` (dunning grace period — you keep access while Paddle retries the payment). |
 | `onGrantAccess` / `onRevokeAccess` | `(data: { userId, subscription, reason }) => void` — fire on every access-affecting status transition (grant reasons: `active`, `trialing`, `resumed`; revoke reasons: `canceled`, `paused`, `past_due`). |
 | `onEvent` | `(event) => void` — catch-all for every verified webhook event, regardless of type. |
@@ -486,5 +536,14 @@ Use sandbox credentials with `Environment.sandbox` in development and live crede
 - **If better-auth's session `cookieCache` is enabled**, a `paddleCustomerId` written to the user record
   moments earlier (e.g. by `getOrCreatePaddleCustomer`) may not be visible on the cached session until
   it refreshes. This self-heals: the customer-conflict fallback in `getOrCreatePaddleCustomer` looks the
-  customer up by email if Paddle reports it already exists, so a stale cache doesn't produce duplicate
-  Paddle customers.
+  customer up by email if Paddle reports it already exists and returns it because this user already
+  holds it, so a stale cache doesn't produce duplicate Paddle customers.
+- **Email changes aren't synced to Paddle.** When a user changes their email in your app, their Paddle
+  customer keeps the old address. Paddle keeps emailing them there, and anyone who later signs up with
+  the old address gets `CUSTOMER_HELD_BY_ANOTHER_USER` (see
+  [Linking an existing customer](#linking-an-existing-customer)). To keep them in sync, call
+  `paddleClient.customers.update(customerId, { email })` from a `databaseHooks.user.update.after`
+  hook.
+- **Deleting a user doesn't touch Paddle.** The Paddle customer and any subscription stay, and the
+  subscription keeps billing. Cancel it before the user is deleted, for example in Better Auth's
+  `user.deleteUser.beforeDelete`.

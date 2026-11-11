@@ -117,6 +117,34 @@ describe("reduceSubscriptionEvent", () => {
     ).toMatchObject({ access: { revoke: "past_due" } });
   });
 
+  it("revokes when a past_due subscription that kept access is canceled", () => {
+    const result = reduce({
+      eventType: "subscription.canceled",
+      data: payload({ status: "canceled" }),
+      existing: { status: "past_due", lastEventAt: new Date("2026-06-01T00:00:00Z") },
+    });
+    expect(result).toMatchObject({ access: { revoke: "canceled" } });
+  });
+
+  it("revokes when a past_due subscription that kept access is paused", () => {
+    const result = reduce({
+      eventType: "subscription.paused",
+      data: payload({ status: "paused" }),
+      existing: { status: "past_due", lastEventAt: new Date("2026-06-01T00:00:00Z") },
+    });
+    expect(result).toMatchObject({ access: { revoke: "paused" } });
+  });
+
+  it("does not revoke a second time on cancel when past_due already revoked", () => {
+    const result = reduce({
+      eventType: "subscription.canceled",
+      data: payload({ status: "canceled" }),
+      existing: { status: "past_due", lastEventAt: new Date("2026-06-01T00:00:00Z") },
+      revokePastDue: true,
+    });
+    expect(result).toMatchObject({ action: "upsert", access: null });
+  });
+
   it("emits no access change when status is unchanged", () => {
     const result = reduce({
       eventType: "subscription.updated",

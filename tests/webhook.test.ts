@@ -87,6 +87,39 @@ describe("POST /paddle/webhook", () => {
     expect(db.subscription[0].status).toBe("canceled");
   });
 
+  it("revokes access once when a subscription fails payment and is then canceled", async () => {
+    const onRevokeAccess = vi.fn();
+    const { auth, mock, signUp } = createTestAuth({ onRevokeAccess });
+    const { user } = await signUp();
+    const created = subscriptionEvent({
+      data: { ...subscriptionEvent().data, customData: { userId: user.id, plan: "pro" } },
+    });
+    const pastDue = {
+      ...created,
+      eventType: "subscription.past_due",
+      occurredAt: "2026-08-01T00:00:00Z",
+      data: { ...created.data, status: "past_due" },
+    };
+    const canceled = {
+      ...created,
+      eventType: "subscription.canceled",
+      occurredAt: "2026-08-15T00:00:00Z",
+      data: { ...created.data, status: "canceled" },
+    };
+    for (const event of [created, pastDue]) {
+      mock.webhooks.unmarshal.mockResolvedValueOnce(event);
+      await auth.handler(webhookRequest(JSON.stringify(event)));
+    }
+    expect(onRevokeAccess).not.toHaveBeenCalled();
+
+    mock.webhooks.unmarshal.mockResolvedValueOnce(canceled);
+    await auth.handler(webhookRequest(JSON.stringify(canceled)));
+    expect(onRevokeAccess).toHaveBeenCalledOnce();
+    expect(onRevokeAccess).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: user.id, reason: "canceled" }),
+    );
+  });
+
   it("resolves the user via paddleCustomerId when custom_data.userId is missing", async () => {
     const { auth, db, mock, signUp } = createTestAuth();
     const { user } = await signUp(); // signup stores paddleCustomerId=ctm_new on the user

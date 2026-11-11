@@ -1,4 +1,5 @@
 import type { User } from "better-auth";
+import { APIError } from "better-auth/api";
 import type { DBAdapter } from "better-auth/types";
 import type { PaddleOptions } from "./types";
 
@@ -30,7 +31,8 @@ export async function getOrCreatePaddleCustomer(args: {
     if (!isCustomerConflict(error)) throw error;
     const existing = await findCustomerByEmail(paddle, user.email);
     if (!existing) throw error;
-    customerId = existing;
+    await assertCanLink({ adapter, user, existing });
+    customerId = existing.id;
   }
 
   await adapter.update({
@@ -66,12 +68,48 @@ function isCustomerConflict(error: unknown): boolean {
   return status === 409 || statusCode === 409;
 }
 
+interface ExistingCustomer {
+  id: string;
+  customData?: Record<string, unknown> | null;
+}
+
+/**
+ * Linking hands over the customer's portal, invoices and saved payment methods, and a matching
+ * email alone doesn't prove the user owns them: sign-up doesn't verify it and emails get reused.
+ */
+async function assertCanLink(args: {
+  adapter: DBAdapter;
+  user: User;
+  existing: ExistingCustomer;
+}): Promise<void> {
+  const { adapter, user, existing } = args;
+  const holder = await adapter.findOne<{ id: string }>({
+    model: "user",
+    where: [{ field: "paddleCustomerId", value: existing.id }],
+  });
+  if (holder) {
+    if (holder.id === user.id) return;
+    throw new APIError("FORBIDDEN", {
+      message: "This email belongs to another account's billing customer",
+      code: "CUSTOMER_HELD_BY_ANOTHER_USER",
+    });
+  }
+  // Created for this user by an earlier call whose id never reached the user record.
+  if (existing.customData?.userId === user.id) return;
+  if (!user.emailVerified) {
+    throw new APIError("FORBIDDEN", {
+      message: "Email verification required",
+      code: "EMAIL_VERIFICATION_REQUIRED",
+    });
+  }
+}
+
 async function findCustomerByEmail(
   paddle: PaddleOptions["paddleClient"],
   email: string,
-): Promise<string | null> {
-  for await (const customer of paddle.customers.list({ email: [email] }) as AsyncIterable<{ id: string }>) {
-    return customer.id;
+): Promise<ExistingCustomer | null> {
+  for await (const customer of paddle.customers.list({ email: [email] }) as AsyncIterable<ExistingCustomer>) {
+    return customer;
   }
   return null;
 }
