@@ -70,6 +70,8 @@ export interface PaddleOptions {
     enabled: boolean;
     plans: PaddlePlan[] | (() => Promise<PaddlePlan[]>);
     requireEmailVerification?: boolean;
+    /** Let `checkout` start a subscription for a user who already has one. Default: false, so nobody is billed twice by accident. */
+    allowMultipleSubscriptions?: boolean;
     /**
      * How plan changes are billed. Set here, never by the caller, so a user can't pick a mode that skips the charge.
      * A function decides per change. Default: "prorated_immediately".

@@ -202,6 +202,25 @@ await authClient.paddle.checkout({ plan: "pro" }); // navigates to /checkout?txn
 `checkout` returns a `403` when the user's email matches a Paddle customer the plugin won't link; see
 [Linking an existing customer](#linking-an-existing-customer).
 
+### One subscription per user
+
+`checkout` returns a `400` with code `ALREADY_SUBSCRIBED` when the user already has a subscription
+that isn't canceled: `active`, `trialing`, `past_due` or `paused`. A second checkout would start a
+second subscription and bill the user twice. Send them to your billing page instead, and change the
+plan on the existing subscription with [`subscription.update`](#upgrades-and-downgrades):
+
+```ts
+const { error } = await authClient.paddle.checkout({ plan: "team" });
+if (error?.code === "ALREADY_SUBSCRIBED") router.push("/account/billing");
+```
+
+Once the subscription is `canceled`, the user can check out again. The block only applies to
+`checkout`: a subscription you create in the Paddle dashboard or through the API is not stopped.
+
+If you sell several subscriptions to the same user, turn the block off with
+`subscription.allowMultipleSubscriptions: true`. The management calls then need a `subscriptionId`
+whenever the user has more than one.
+
 Better Auth's client follows the `{ url, redirect: true }` response automatically. To open checkout
 on the current page instead, pass `disableRedirect: true` and hand the transaction id to
 `usePaddleCheckout`:
@@ -501,6 +520,7 @@ sufficient.
 | `subscription.enabled` | Turn subscription checkout and management on. |
 | `subscription.plans` | Array of `{ name, priceId, annualPriceId?, limits? }`, or an async function returning it. Prices must already exist in Paddle. |
 | `subscription.prorationBillingMode` | How plan changes are billed: a Paddle proration mode, or `({ subscription, plan, priceId }) => mode` to decide per change. Server-side only. Default `"prorated_immediately"`. |
+| `subscription.allowMultipleSubscriptions` | Let `checkout` start a subscription for a user who already has one that isn't canceled. Default `false`: `checkout` returns a `400` with code `ALREADY_SUBSCRIBED`. See [One subscription per user](#one-subscription-per-user). |
 | `subscription.requireEmailVerification` | Reject `/paddle/checkout` with 403 for unverified emails. Default `false`. Linking an [existing customer](#linking-an-existing-customer) needs a verified email whatever this is set to. |
 | `revokePastDue` | Revoke access when a subscription goes `past_due`. Default `false` (dunning grace period — you keep access while Paddle retries the payment). |
 | `onGrantAccess` / `onRevokeAccess` | `(data: { userId, subscription, reason }) => void` — fire on every access-affecting status transition (grant reasons: `active`, `trialing`, `resumed`; revoke reasons: `canceled`, `paused`, `past_due`). |
@@ -534,7 +554,8 @@ Use sandbox credentials with `Environment.sandbox` in development and live crede
   same event).
 - **`cancel`/`restore`/`update`/`preview`/`pause`/`resume` read the local subscription table**, which is populated by webhooks and
   can lag behind Paddle by however long webhook delivery takes. Immediately after a checkout completes,
-  the local row may not exist yet.
+  the local row may not exist yet. The `ALREADY_SUBSCRIBED` check in `checkout` reads the same table,
+  so it does not stop a second checkout started before the first subscription's webhook arrives.
 - **Plan updates reuse the locally cached quantity** (`subscriptions.update` is called with the row's
   last-known `quantity`), so if you need to change quantity and plan in the same update, do it via the
   Paddle API/dashboard directly rather than through `/paddle/subscription/update`.
