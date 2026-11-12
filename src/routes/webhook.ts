@@ -58,6 +58,14 @@ async function handleSubscriptionEvent(
   });
   if (result.action === "skip") return;
   if (result.action === "backfill") {
+    // Only subscription.created carries a transaction id, so a row without one never saw that event.
+    if (!callbacksFired && event.eventType === "subscription.created") {
+      await options.subscription?.onSubscriptionCreated?.({
+        userId: existing.referenceId,
+        subscription: { ...existing, ...result.patch },
+        event: event as any,
+      });
+    }
     await adapter.update({
       model: "subscription",
       where: [{ field: "paddleSubscriptionId", value: data.id }],

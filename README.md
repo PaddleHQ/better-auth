@@ -492,6 +492,11 @@ future-proofs you against events Paddle adds later.
 | `subscription.past_due` | Payment failed, Paddle is retrying. Access is kept during dunning unless `revokePastDue: true`. |
 | `subscription.imported` | Subscriptions migrated into Paddle (e.g. from Paddle Classic); reduced like any other update. |
 
+Paddle can deliver these out of order. If `subscription.activated` or `subscription.updated` arrives
+before `subscription.created`, that event creates the row and grants access. `onSubscriptionCreated`
+still fires when `subscription.created` arrives, and its `subscription` is the newer state already
+stored, not the older one in the late event.
+
 Everything else is delivered untouched to your [`onEvent`](#options) callback — the plugin does
 nothing with it on its own. Subscribe to these only if you want to handle them yourself:
 
