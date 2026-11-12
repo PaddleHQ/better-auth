@@ -39,10 +39,12 @@ export function createMockPaddle(): { paddle: Paddle; mock: Record<string, any> 
       create: vi.fn(async () => ({ id: "txn_123", customerId: "ctm_new" })),
       list: vi.fn((_q: unknown) => page([])),
       get: vi.fn(async (id: string) => transaction({ id })),
+      update: vi.fn(async (id: string, body: { status?: string }) => transaction({ id, ...body })),
       getInvoicePDF: vi.fn(async () => ({ url: "https://invoices.paddle.example/txn.pdf" })),
     },
     subscriptions: {
       get: vi.fn(async (id: string) => ({ id, status: "active", scheduledChange: null })),
+      list: vi.fn((_q: unknown) => page([])),
       cancel: vi.fn(async (id: string) => ({ id, status: "active", scheduledChange: { action: "cancel" } })),
       update: vi.fn(async (id: string) => ({ id, status: "active", scheduledChange: null })),
       pause: vi.fn(async (id: string) => ({ id, status: "active", scheduledChange: { action: "pause" } })),

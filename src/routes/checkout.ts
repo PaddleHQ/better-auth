@@ -51,6 +51,9 @@ export const checkout = (options: PaddleOptions) =>
         adapter: ctx.context.adapter,
         user,
       });
+      if (!options.subscription.allowMultipleSubscriptions) {
+        await assertNoPendingSubscription(options, customerId, user.id);
+      }
       const transaction = await withPaddleErrors(() =>
         options.paddleClient.transactions.create({
           items: [{ priceId: resolved.priceId, quantity: ctx.body.quantity }],
@@ -70,3 +73,35 @@ export const checkout = (options: PaddleOptions) =>
       });
     },
   );
+
+/**
+ * The local check only sees subscriptions whose webhook has landed. Asking Paddle covers a payment
+ * that's still in flight, and canceling earlier unpaid checkouts stops two open tabs both being paid.
+ */
+async function assertNoPendingSubscription(
+  options: PaddleOptions,
+  customerId: string,
+  userId: string,
+): Promise<void> {
+  const paddle = options.paddleClient;
+  const live = await withPaddleErrors(() =>
+    paddle.subscriptions
+      .list({ customerId: [customerId], status: ["active", "trialing", "past_due", "paused"], perPage: 1 })
+      .next(),
+  );
+  if (live.length > 0) {
+    throw new APIError("BAD_REQUEST", {
+      message: "You already have a subscription. Change its plan instead of starting a new checkout.",
+      code: "ALREADY_SUBSCRIBED",
+    });
+  }
+
+  const open = paddle.transactions.list({ customerId: [customerId], status: ["draft", "ready"] });
+  while (open.hasMore) {
+    for (const transaction of await withPaddleErrors(() => open.next())) {
+      // Only this plugin's checkouts: a seller's own draft for the customer isn't ours to cancel.
+      if (transaction.customData?.userId !== userId) continue;
+      await withPaddleErrors(() => paddle.transactions.update(transaction.id, { status: "canceled" }));
+    }
+  }
+}

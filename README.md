@@ -213,6 +213,10 @@ const { error } = await authClient.paddle.checkout({ plan: "team" });
 if (error?.code === "ALREADY_SUBSCRIBED") router.push("/account/billing");
 ```
 
+The check also asks Paddle, so it holds in the gap after payment but before the webhook arrives.
+Starting a checkout cancels the user's earlier unpaid checkouts, so a checkout left open in another
+tab can no longer be paid.
+
 Once the subscription is `canceled`, the user can check out again. The block only applies to
 `checkout`: a subscription you create in the Paddle dashboard or through the API is not stopped.
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { page, transaction } from "./helpers/mock-paddle";
 import { createTestAuth } from "./helpers/test-auth";
 
 describe("POST /paddle/checkout", () => {
@@ -88,6 +89,42 @@ describe("POST /paddle/checkout", () => {
     },
   );
 
+  it("refuses a second checkout when Paddle has a subscription the webhook hasn't mirrored yet", async () => {
+    const { auth, db, mock, signUp } = createTestAuth();
+    const { headers } = await signUp();
+    mock.subscriptions.list.mockReturnValueOnce(page([{ id: "sub_paid", status: "active" }]));
+    await expect(auth.api.paddleCheckout({ body: { plan: "pro" }, headers })).rejects.toMatchObject({
+      status: "BAD_REQUEST",
+      body: { code: "ALREADY_SUBSCRIBED" },
+    });
+    expect(db.subscription).toHaveLength(0);
+    expect(mock.subscriptions.list).toHaveBeenCalledWith(
+      expect.objectContaining({
+        customerId: ["ctm_new"],
+        status: ["active", "trialing", "past_due", "paused"],
+      }),
+    );
+    expect(mock.transactions.create).not.toHaveBeenCalled();
+  });
+
+  it("cancels the user's earlier unpaid checkout so only one can be paid", async () => {
+    const { auth, mock, signUp } = createTestAuth();
+    const { headers, user } = await signUp();
+    mock.transactions.list.mockReturnValueOnce(
+      page([
+        transaction({ id: "txn_open", status: "ready", customData: { userId: user.id } }),
+        transaction({ id: "txn_seller", status: "ready", customData: null }),
+      ]),
+    );
+    await auth.api.paddleCheckout({ body: { plan: "pro" }, headers });
+    expect(mock.transactions.list).toHaveBeenCalledWith(
+      expect.objectContaining({ customerId: ["ctm_new"], status: ["draft", "ready"] }),
+    );
+    expect(mock.transactions.update).toHaveBeenCalledOnce();
+    expect(mock.transactions.update).toHaveBeenCalledWith("txn_open", { status: "canceled" });
+    expect(mock.transactions.create).toHaveBeenCalledOnce();
+  });
+
   it("allows checkout again once the earlier subscription is canceled", async () => {
     const { auth, db, mock, signUp } = createTestAuth();
     const { headers, user } = await signUp();
@@ -108,6 +145,8 @@ describe("POST /paddle/checkout", () => {
     seedSubscription(db, user.id, "active");
     await auth.api.paddleCheckout({ body: { plan: "pro" }, headers });
     expect(mock.transactions.create).toHaveBeenCalledOnce();
+    expect(mock.subscriptions.list).not.toHaveBeenCalled();
+    expect(mock.transactions.update).not.toHaveBeenCalled();
   });
 
   it("is not blocked by another user's subscription", async () => {
