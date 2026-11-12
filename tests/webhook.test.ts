@@ -269,6 +269,55 @@ describe("POST /paddle/webhook", () => {
     expect(onSubscriptionCreated).toHaveBeenCalledOnce();
   });
 
+  it("never lets an older event overwrite a newer one persisted by a concurrent delivery", async () => {
+    let auth: ReturnType<typeof createTestAuth>["auth"];
+    let deliverCanceled = async () => {};
+    const onSubscriptionUpdated = vi.fn(async () => {
+      // Runs after the older delivery's read and before its write: the window a parallel delivery hits.
+      await deliverCanceled();
+    });
+    const setup = createTestAuth({
+      subscription: {
+        enabled: true,
+        plans: [{ name: "pro", priceId: "pri_monthly", annualPriceId: "pri_annual" }],
+        onSubscriptionUpdated,
+      },
+    });
+    auth = setup.auth;
+    const { db, mock, signUp } = setup;
+    const { user } = await signUp();
+    const created = subscriptionEvent({
+      data: { ...subscriptionEvent().data, customData: { userId: user.id, plan: "pro" } },
+    });
+    mock.webhooks.unmarshal.mockResolvedValueOnce(created);
+    await auth.handler(webhookRequest(JSON.stringify(created)));
+
+    const updated = {
+      ...created,
+      eventType: "subscription.updated",
+      occurredAt: "2026-07-02T00:00:00Z",
+      data: { ...created.data, items: [{ price: { id: "pri_annual" }, quantity: 1 }] },
+    };
+    const canceled = {
+      ...created,
+      eventType: "subscription.canceled",
+      occurredAt: "2026-07-03T00:00:00Z",
+      data: { ...created.data, status: "canceled" },
+    };
+    deliverCanceled = async () => {
+      mock.webhooks.unmarshal.mockResolvedValueOnce(canceled);
+      await auth.handler(webhookRequest(JSON.stringify(canceled)));
+    };
+
+    mock.webhooks.unmarshal.mockResolvedValueOnce(updated);
+    const res = await auth.handler(webhookRequest(JSON.stringify(updated)));
+
+    expect(res.status).toBe(200);
+    expect(db.subscription).toHaveLength(1);
+    expect(db.subscription[0]).toMatchObject({ status: "canceled" });
+    expect(new Date(db.subscription[0].lastEventAt).toISOString()).toBe("2026-07-03T00:00:00.000Z");
+  });
+
   it("passes non-subscription events to onEvent only", async () => {
     const onEvent = vi.fn();
     const { auth, db, mock } = createTestAuth({ onEvent });

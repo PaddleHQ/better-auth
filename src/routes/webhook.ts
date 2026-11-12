@@ -115,11 +115,17 @@ async function handleSubscriptionEvent(
   }
 
   if (existing) {
-    await adapter.update({
+    // Guarding on the watermark stops a parallel delivery's newer write being overwritten by this older event.
+    const written = await adapter.update({
       model: "subscription",
-      where: [{ field: "paddleSubscriptionId", value: data.id }],
+      where: [
+        { field: "paddleSubscriptionId", value: data.id },
+        { field: "lastEventAt", operator: "lt", value: result.row.lastEventAt },
+      ],
       update: { ...result.row, updatedAt: new Date() },
     });
+    // A newer event landed first; re-reduce against it so this one is skipped or only backfills.
+    if (!written) await handleSubscriptionEvent(ctx, options, event, true);
   } else {
     try {
       await adapter.create({
