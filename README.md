@@ -21,7 +21,6 @@ checkout — no default payment link required.
 - [Webhook events](#webhook-events)
 - [Options](#options)
 - [Environment variables](#environment-variables)
-- [Known limitations (v1)](#known-limitations-v1)
 
 ## How it works
 
@@ -37,7 +36,7 @@ subscription so your app can read entitlement without calling Paddle on every re
 4. Your app reads subscription state from its own database — no Paddle round-trip on the hot path.
 
 Because state arrives via webhooks, the local row is **eventually consistent**: it can lag Paddle by
-however long delivery takes (see [Known limitations](#known-limitations-v1)).
+however long delivery takes.
 
 ## Prerequisites
 
@@ -322,8 +321,7 @@ The function receives the local `subscription` row as it is before the change, t
 to and its `priceId`. `isUpgrade` is yours to write: the plugin doesn't know how your prices rank.
 
 > The update reuses the subscription's **cached quantity**, so you can't change plan *and* quantity
-> in one call — do a quantity change through the Paddle API/dashboard. See
-> [Known limitations](#known-limitations-v1).
+> in one call — do a quantity change through the Paddle API/dashboard.
 
 ### Preview a plan change
 
@@ -467,7 +465,7 @@ By default a `past_due` subscription **keeps** access (dunning grace period) whi
 the payment; set `revokePastDue: true` to cut access the moment a payment fails. If the retries run
 out and Paddle cancels or pauses the subscription, `onRevokeAccess` fires then. With
 `revokePastDue: true` access is already gone by that point, so it doesn't fire again. Make every callback
-idempotent — webhooks are at-least-once (see [Known limitations](#known-limitations-v1)).
+idempotent — webhooks are at-least-once.
 
 ## Webhook events
 
@@ -542,37 +540,3 @@ sufficient.
 
 Use sandbox credentials with `Environment.sandbox` in development and live credentials with
 `Environment.production` in production.
-
-## Known limitations (v1)
-
-- **Concurrent webhook deliveries for the same subscription may briefly interleave.** Paddle sends
-  `subscription.created` and `subscription.activated` together; if both race to insert the row, the
-  loser re-applies its event to the winner's row, so the first insert is safe. Later updates have no
-  conditional-update primitive in better-auth's adapter interface (e.g. compare-and-swap on
-  `lastEventAt`), so two updates processed at the same time could race between read and write. The
-  stale-event guard means state self-corrects on the next event — no permanent drift, but a read in
-  the interleaving window can be briefly inconsistent.
-- **Webhook callbacks are at-least-once, not exactly-once.** Paddle retries webhook deliveries, and
-  this plugin runs your callbacks (`onSubscriptionCreated`/`onSubscriptionUpdated`/`onSubscriptionCanceled`,
-  `onGrantAccess`/`onRevokeAccess`, `onEvent`) before persisting the row, so a failed callback causes a
-  redelivery that is not treated as stale. Make every callback idempotent (safe to run twice for the
-  same event).
-- **`cancel`/`restore`/`update`/`preview`/`pause`/`resume` read the local subscription table**, which is populated by webhooks and
-  can lag behind Paddle by however long webhook delivery takes. Immediately after a checkout completes,
-  the local row may not exist yet. The `ALREADY_SUBSCRIBED` check in `checkout` reads the same table,
-  so it does not stop a second checkout started before the first subscription's webhook arrives.
-- **Plan updates reuse the locally cached quantity** (`subscriptions.update` is called with the row's
-  last-known `quantity`), so if you need to change quantity and plan in the same update, do it via the
-  Paddle API/dashboard directly rather than through `/paddle/subscription/update`.
-- **If better-auth's session `cookieCache` is enabled**, a `paddleCustomerId` written to the user record
-  moments earlier (e.g. by `getOrCreatePaddleCustomer`) may not be visible on the cached session until
-  it refreshes. This self-heals: the customer-conflict fallback in `getOrCreatePaddleCustomer` looks the
-  customer up by email if Paddle reports it already exists and returns it because this user already
-  holds it, so a stale cache doesn't produce duplicate Paddle customers.
-- **Email sync is one-way and not retried.** An email changed in your app is pushed to Paddle once.
-  If that call fails, the Paddle customer keeps the old address until the user is next updated. An
-  email changed in Paddle is not copied back to your app. The sync also reads the customer from Paddle
-  on every user update, whatever field changed.
-- **Deleting a user doesn't touch Paddle.** The Paddle customer and any subscription stay, and the
-  subscription keeps billing. Cancel it before the user is deleted, for example in Better Auth's
-  `user.deleteUser.beforeDelete`.
