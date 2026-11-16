@@ -490,11 +490,13 @@ future-proofs you against events Paddle adds later.
 | `subscription.past_due` | Payment failed, Paddle is retrying. Access is kept during dunning unless `revokePastDue: true`. |
 | `subscription.imported` | Subscriptions migrated into Paddle (e.g. from Paddle Classic); reduced like any other update. |
 
-A subscription belongs to the user whose `paddleCustomerId` matches its Paddle customer. The plugin
-doesn't take the owner from `custom_data.userId`, because anyone can open a checkout with your client
-token and put another user's id there. A subscription whose customer isn't linked to a user is logged
-and ignored, so if you create subscriptions outside the plugin, store the customer's id in
-`user.paddleCustomerId` first.
+A new subscription belongs to the user whose `paddleCustomerId` matches its Paddle customer, and it
+keeps that owner from then on. The plugin doesn't take the owner from `custom_data.userId`, because
+anyone can open a checkout with your client token and put another user's id there.
+
+When no user is linked to the customer, the plugin logs an error and stores nothing. Paddle doesn't
+resend those events, so if you create subscriptions outside the plugin, set `paddleCustomerId` on the
+user through your database first. Your `onEvent` callback still receives every event.
 
 Paddle can deliver these out of order. If `subscription.activated` or `subscription.updated` arrives
 before `subscription.created`, that event creates the row and grants access. `onSubscriptionCreated`

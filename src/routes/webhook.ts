@@ -35,7 +35,7 @@ export const webhook = (options: PaddleOptions) =>
   );
 
 async function handleSubscriptionEvent(
-  ctx: { context: { adapter: any; logger: { warn: (msg: string) => void } } },
+  ctx: { context: { adapter: any; logger: { error: (msg: string) => void } } },
   options: PaddleOptions,
   event: { eventType: string; occurredAt: string | Date; data: unknown },
   callbacksFired = false,
@@ -76,13 +76,12 @@ async function handleSubscriptionEvent(
 
   // custom_data.userId is not proof of ownership: anyone can open a checkout with the public
   // client token and set it. Only this plugin writes the customer link, so the owner comes from that.
-  const owner = await adapter.findOne({
-    model: "user",
-    where: [{ field: "paddleCustomerId", value: data.customerId }],
-  });
-  const referenceId: string | undefined = owner?.id ?? existing?.referenceId;
+  // A stored owner wins, so a row never moves between users without a grant or revoke.
+  const referenceId: string | undefined = existing?.referenceId ?? (await findCustomerOwner(adapter, data.customerId));
   if (!referenceId) {
-    ctx.context.logger.warn(`paddle: no user found for customer ${data.customerId}; skipping ${event.eventType}`);
+    ctx.context.logger.error(
+      `paddle: no user is linked to customer ${data.customerId}; ignoring ${event.eventType} for ${data.id}`,
+    );
     return;
   }
   const row = { ...result.row, referenceId };
@@ -143,4 +142,12 @@ async function handleSubscriptionEvent(
       await handleSubscriptionEvent(ctx, options, event, true);
     }
   }
+}
+
+async function findCustomerOwner(adapter: any, customerId: string): Promise<string | undefined> {
+  const user = await adapter.findOne({
+    model: "user",
+    where: [{ field: "paddleCustomerId", value: customerId }],
+  });
+  return user?.id;
 }

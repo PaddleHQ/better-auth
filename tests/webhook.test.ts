@@ -173,6 +173,25 @@ describe("POST /paddle/webhook", () => {
     expect(db.subscription[0]).toMatchObject({ referenceId: user.id, status: "canceled" });
   });
 
+  it("keeps the stored owner when the customer is later linked to a different user", async () => {
+    const onGrantAccess = vi.fn();
+    const { auth, db, mock, signUp } = createTestAuth({ onGrantAccess });
+    const first = await signUp("first@example.com");
+    const created = subscriptionEvent();
+    mock.webhooks.unmarshal.mockResolvedValueOnce(created);
+    await auth.handler(webhookRequest(JSON.stringify(created)));
+    db.user[0].paddleCustomerId = null;
+    mock.customers.create.mockResolvedValueOnce({ id: "ctm_new" });
+    await signUp("second@example.com");
+
+    const updated = { ...created, eventType: "subscription.updated", occurredAt: "2026-07-02T00:00:00Z" };
+    mock.webhooks.unmarshal.mockResolvedValueOnce(updated);
+    await auth.handler(webhookRequest(JSON.stringify(updated)));
+    expect(db.subscription).toHaveLength(1);
+    expect(db.subscription[0].referenceId).toBe(first.user.id);
+    expect(onGrantAccess).toHaveBeenCalledOnce();
+  });
+
   it("resolves the user via paddleCustomerId when custom_data.userId is missing", async () => {
     const { auth, db, mock, signUp } = createTestAuth();
     const { user } = await signUp(); // signup stores paddleCustomerId=ctm_new on the user
