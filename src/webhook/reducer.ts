@@ -5,7 +5,6 @@ export interface PaddleSubscriptionPayload {
   id: string;
   customerId: string;
   status: string;
-  customData?: Record<string, unknown> | null;
   items?: Array<{
     price?: { id?: string } | null;
     quantity?: number;
@@ -17,11 +16,13 @@ export interface PaddleSubscriptionPayload {
 }
 
 export type UpsertRow = Omit<SubscriptionRow, "id" | "createdAt" | "updatedAt">;
+/** The owner isn't in the payload: the webhook route resolves it from the customer's linked user. */
+export type ReducedRow = Omit<UpsertRow, "referenceId">;
 
 export type ReducerResult =
   | { action: "skip"; reason: string }
   | { action: "backfill"; patch: Pick<UpsertRow, "paddleTransactionId"> }
-  | { action: "upsert"; row: UpsertRow; access: { grant: GrantReason } | { revoke: RevokeReason } | null };
+  | { action: "upsert"; row: ReducedRow; access: { grant: GrantReason } | { revoke: RevokeReason } | null };
 
 const GRANTED = new Set(["active", "trialing"]);
 
@@ -60,19 +61,14 @@ export function reduceSubscriptionEvent(args: {
   }
 
   const { data } = args;
-  const customData = (data.customData ?? {}) as { userId?: string };
   const item = data.items?.[0];
   const priceId = item?.price?.id ?? null;
   // The price is what's billed. custom_data.plan is fixed at checkout, so it goes stale on a plan
   // change, and a checkout opened outside this plugin can set it to anything.
   const plan = priceId ? planNameByPriceId(args.plans, priceId) : null;
 
-  const row: UpsertRow = {
+  const row: ReducedRow = {
     plan,
-    // Contract: an empty referenceId means custom_data.userId was absent. The
-    // webhook endpoint MUST resolve it (user lookup by paddleCustomerId) or skip
-    // the event — an empty referenceId must never be persisted.
-    referenceId: customData.userId ?? "",
     paddleCustomerId: data.customerId,
     paddleSubscriptionId: data.id,
     paddleTransactionId: data.transactionId ?? args.existing?.paddleTransactionId ?? null,
