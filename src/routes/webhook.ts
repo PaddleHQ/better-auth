@@ -35,7 +35,7 @@ export const webhook = (options: PaddleOptions) =>
   );
 
 async function handleSubscriptionEvent(
-  ctx: { context: { adapter: any; logger: { warn: (msg: string) => void } } },
+  ctx: { context: { adapter: any; logger: { error: (msg: string) => void } } },
   options: PaddleOptions,
   event: { eventType: string; occurredAt: string | Date; data: unknown },
   callbacksFired = false,
@@ -74,22 +74,21 @@ async function handleSubscriptionEvent(
     return;
   }
 
-  // Correlation fallback: resolve the user by paddleCustomerId when custom_data.userId is absent.
-  if (!result.row.referenceId) {
-    const user = await adapter.findOne({
-      model: "user",
-      where: [{ field: "paddleCustomerId", value: data.customerId }],
-    });
-    if (!user) {
-      ctx.context.logger.warn(`paddle: no user found for customer ${data.customerId}; skipping ${event.eventType}`);
-      return;
-    }
-    result.row.referenceId = user.id;
+  // custom_data.userId is not proof of ownership: anyone can open a checkout with the public
+  // client token and set it. Only this plugin writes the customer link, so the owner comes from that.
+  // A stored owner wins, so a row never moves between users without a grant or revoke.
+  const referenceId: string | undefined = existing?.referenceId ?? (await findCustomerOwner(adapter, data.customerId));
+  if (!referenceId) {
+    ctx.context.logger.error(
+      `paddle: no user is linked to customer ${data.customerId}; ignoring ${event.eventType} for ${data.id}`,
+    );
+    return;
   }
+  const row = { ...result.row, referenceId };
 
   const callbackPayload = {
-    userId: result.row.referenceId,
-    subscription: result.row,
+    userId: referenceId,
+    subscription: row,
     event: event as any,
   };
 
@@ -115,16 +114,22 @@ async function handleSubscriptionEvent(
   }
 
   if (existing) {
-    await adapter.update({
+    // Guarding on the watermark stops a parallel delivery's newer write being overwritten by this older event.
+    const written = await adapter.update({
       model: "subscription",
-      where: [{ field: "paddleSubscriptionId", value: data.id }],
-      update: { ...result.row, updatedAt: new Date() },
+      where: [
+        { field: "paddleSubscriptionId", value: data.id },
+        { field: "lastEventAt", operator: "lt", value: row.lastEventAt },
+      ],
+      update: { ...row, updatedAt: new Date() },
     });
+    // A newer event landed first; re-reduce against it so this one is skipped or only backfills.
+    if (!written) await handleSubscriptionEvent(ctx, options, event, true);
   } else {
     try {
       await adapter.create({
         model: "subscription",
-        data: { ...result.row, createdAt: new Date(), updatedAt: new Date() },
+        data: { ...row, createdAt: new Date(), updatedAt: new Date() },
       });
     } catch (error) {
       // Paddle sends created and activated together, so a parallel delivery can insert first.
@@ -137,4 +142,12 @@ async function handleSubscriptionEvent(
       await handleSubscriptionEvent(ctx, options, event, true);
     }
   }
+}
+
+async function findCustomerOwner(adapter: any, customerId: string): Promise<string | undefined> {
+  const user = await adapter.findOne({
+    model: "user",
+    where: [{ field: "paddleCustomerId", value: customerId }],
+  });
+  return user?.id;
 }

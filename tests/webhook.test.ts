@@ -120,6 +120,78 @@ describe("POST /paddle/webhook", () => {
     );
   });
 
+  it("attributes a subscription to the customer's linked user, not to the user custom_data names", async () => {
+    const onGrantAccess = vi.fn();
+    const { auth, db, mock, signUp } = createTestAuth({ onGrantAccess });
+    mock.customers.create.mockResolvedValueOnce({ id: "ctm_victim" });
+    const victim = await signUp("victim@example.com");
+    mock.customers.create.mockResolvedValueOnce({ id: "ctm_attacker" });
+    const attacker = await signUp("attacker@example.com");
+    const event = subscriptionEvent({
+      data: { ...subscriptionEvent().data, customerId: "ctm_attacker", customData: { userId: victim.user.id } },
+    });
+    mock.webhooks.unmarshal.mockResolvedValueOnce(event);
+
+    const res = await auth.handler(webhookRequest(JSON.stringify(event)));
+    expect(res.status).toBe(200);
+    expect(db.subscription).toHaveLength(1);
+    expect(db.subscription[0].referenceId).toBe(attacker.user.id);
+    expect(onGrantAccess).toHaveBeenCalledWith(expect.objectContaining({ userId: attacker.user.id }));
+  });
+
+  it("ignores a subscription whose customer is linked to no user, whatever custom_data claims", async () => {
+    const onGrantAccess = vi.fn();
+    const { auth, db, mock, signUp } = createTestAuth({ onGrantAccess });
+    const { user } = await signUp();
+    const event = subscriptionEvent({
+      data: { ...subscriptionEvent().data, customerId: "ctm_unlinked", customData: { userId: user.id } },
+    });
+    mock.webhooks.unmarshal.mockResolvedValueOnce(event);
+
+    const res = await auth.handler(webhookRequest(JSON.stringify(event)));
+    expect(res.status).toBe(200);
+    expect(db.subscription).toHaveLength(0);
+    expect(onGrantAccess).not.toHaveBeenCalled();
+  });
+
+  it("keeps the stored owner when the customer's user link is gone", async () => {
+    const { auth, db, mock, signUp } = createTestAuth();
+    const { user } = await signUp();
+    const created = subscriptionEvent();
+    mock.webhooks.unmarshal.mockResolvedValueOnce(created);
+    await auth.handler(webhookRequest(JSON.stringify(created)));
+    db.user[0].paddleCustomerId = null;
+
+    const canceled = {
+      ...created,
+      eventType: "subscription.canceled",
+      occurredAt: "2026-07-05T00:00:00Z",
+      data: { ...created.data, status: "canceled" },
+    };
+    mock.webhooks.unmarshal.mockResolvedValueOnce(canceled);
+    await auth.handler(webhookRequest(JSON.stringify(canceled)));
+    expect(db.subscription[0]).toMatchObject({ referenceId: user.id, status: "canceled" });
+  });
+
+  it("keeps the stored owner when the customer is later linked to a different user", async () => {
+    const onGrantAccess = vi.fn();
+    const { auth, db, mock, signUp } = createTestAuth({ onGrantAccess });
+    const first = await signUp("first@example.com");
+    const created = subscriptionEvent();
+    mock.webhooks.unmarshal.mockResolvedValueOnce(created);
+    await auth.handler(webhookRequest(JSON.stringify(created)));
+    db.user[0].paddleCustomerId = null;
+    mock.customers.create.mockResolvedValueOnce({ id: "ctm_new" });
+    await signUp("second@example.com");
+
+    const updated = { ...created, eventType: "subscription.updated", occurredAt: "2026-07-02T00:00:00Z" };
+    mock.webhooks.unmarshal.mockResolvedValueOnce(updated);
+    await auth.handler(webhookRequest(JSON.stringify(updated)));
+    expect(db.subscription).toHaveLength(1);
+    expect(db.subscription[0].referenceId).toBe(first.user.id);
+    expect(onGrantAccess).toHaveBeenCalledOnce();
+  });
+
   it("resolves the user via paddleCustomerId when custom_data.userId is missing", async () => {
     const { auth, db, mock, signUp } = createTestAuth();
     const { user } = await signUp(); // signup stores paddleCustomerId=ctm_new on the user
@@ -267,6 +339,55 @@ describe("POST /paddle/webhook", () => {
     expect(db.subscription).toHaveLength(1);
     expect(db.subscription[0]).toMatchObject({ status: "active", paddleTransactionId: "txn_origin" });
     expect(onSubscriptionCreated).toHaveBeenCalledOnce();
+  });
+
+  it("never lets an older event overwrite a newer one persisted by a concurrent delivery", async () => {
+    let auth: ReturnType<typeof createTestAuth>["auth"];
+    let deliverCanceled = async () => {};
+    const onSubscriptionUpdated = vi.fn(async () => {
+      // Runs after the older delivery's read and before its write: the window a parallel delivery hits.
+      await deliverCanceled();
+    });
+    const setup = createTestAuth({
+      subscription: {
+        enabled: true,
+        plans: [{ name: "pro", priceId: "pri_monthly", annualPriceId: "pri_annual" }],
+        onSubscriptionUpdated,
+      },
+    });
+    auth = setup.auth;
+    const { db, mock, signUp } = setup;
+    const { user } = await signUp();
+    const created = subscriptionEvent({
+      data: { ...subscriptionEvent().data, customData: { userId: user.id, plan: "pro" } },
+    });
+    mock.webhooks.unmarshal.mockResolvedValueOnce(created);
+    await auth.handler(webhookRequest(JSON.stringify(created)));
+
+    const updated = {
+      ...created,
+      eventType: "subscription.updated",
+      occurredAt: "2026-07-02T00:00:00Z",
+      data: { ...created.data, items: [{ price: { id: "pri_annual" }, quantity: 1 }] },
+    };
+    const canceled = {
+      ...created,
+      eventType: "subscription.canceled",
+      occurredAt: "2026-07-03T00:00:00Z",
+      data: { ...created.data, status: "canceled" },
+    };
+    deliverCanceled = async () => {
+      mock.webhooks.unmarshal.mockResolvedValueOnce(canceled);
+      await auth.handler(webhookRequest(JSON.stringify(canceled)));
+    };
+
+    mock.webhooks.unmarshal.mockResolvedValueOnce(updated);
+    const res = await auth.handler(webhookRequest(JSON.stringify(updated)));
+
+    expect(res.status).toBe(200);
+    expect(db.subscription).toHaveLength(1);
+    expect(db.subscription[0]).toMatchObject({ status: "canceled" });
+    expect(new Date(db.subscription[0].lastEventAt).toISOString()).toBe("2026-07-03T00:00:00.000Z");
   });
 
   it("passes non-subscription events to onEvent only", async () => {

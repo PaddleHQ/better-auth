@@ -36,7 +36,6 @@ describe("reduceSubscriptionEvent", () => {
       access: { grant: "active" },
       row: {
         paddleSubscriptionId: "sub_1",
-        referenceId: "user_1",
         plan: "pro",
         priceId: "pri_monthly",
         status: "active",
