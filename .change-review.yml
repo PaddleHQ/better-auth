@@ -1,0 +1,5 @@
+# Agentic merge settings for this repository. A person always reviews changes to this file.
+agentic_merge:
+  # The highest label a PR can have and still merge without a person:
+  # none, safe, very-low, low, medium, high or very-high.
+  max_label: none
