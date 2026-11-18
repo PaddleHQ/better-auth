@@ -44,28 +44,19 @@ Webhooks are delivered at least once and can arrive out of order. For changes to
 - Write commit messages and pull request titles as [Conventional Commits](https://www.conventionalcommits.org/), for example `fix: revoke access when a paused subscription is canceled`.
 - Add a line to [CHANGELOG.md](CHANGELOG.md) for changes users will notice.
 - Update the README in the same pull request when you change an option, route or callback.
-- Don't change the published version or create tags in a pull request. Releases are made by the maintainers.
+- Don't change the version in `package.json`. Merging a version change publishes a release, which only the maintainers do.
 
 ## Releasing
 
-Maintainers release by pushing a version tag, which runs [the publish workflow](.github/workflows/publish.yml). It type-checks, tests and builds the package, then publishes it to npm.
+A release goes out when the version in `package.json` changes on `main`. [The publish workflow](.github/workflows/publish.yml) runs on every push to `main` that changes `package.json`. If npm doesn't have that version yet, it type-checks, tests and builds the package, publishes it, and tags the commit with the version. If npm already has the version, it does nothing.
 
 1. Open a pull request that sets `version` in `package.json` and replaces `(unreleased)` in [CHANGELOG.md](CHANGELOG.md) with the release date. A prerelease version such as `0.2.0-rc.1` is published under npm's `next` tag, so it's only installed when asked for by version.
-2. Once it's merged, tag the merge commit with the version, without a `v`, and push the tag:
-
-   ```sh
-   git switch main && git pull
-   git tag 0.2.0
-   git push origin 0.2.0
-   ```
-
+2. Merge it.
 3. Approve the run when it waits on the `release` environment.
-
-The workflow stops before publishing if the tag doesn't match the version in `package.json`, or points to a commit that isn't on `main`.
 
 ### One-time setup
 
-- In the repository's **Settings > Environments**, create a `release` environment and add required reviewers. Without reviewers, a pushed tag publishes straight away.
+- In the repository's **Settings > Environments**, create a `release` environment and add required reviewers. Without reviewers, a merged version change publishes straight away.
 - npm only lets you add a trusted publisher to a package that already exists, so the first release needs a token. Create a granular npm access token that can publish to the `@paddle` scope, and save it as an `NPM_TOKEN` secret on the `release` environment. Then release as above.
 - After the first release, open the package's settings on npmjs.com and add a trusted publisher: GitHub Actions, organization `PaddleHQ`, repository `better-auth`, workflow `publish.yml`, environment `release`. Then delete the `NPM_TOKEN` secret and revoke the token. Later releases sign in with a short-lived GitHub token instead.
 
