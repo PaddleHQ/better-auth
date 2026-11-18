@@ -1,0 +1,16 @@
+# Changelog
+
+## 0.1.0 (unreleased)
+
+- Server plugin that creates Paddle transactions for checkout and redirects to your checkout page, with no default payment link required.
+- `PaddleCheckout` React component and `usePaddleCheckout` hook for Paddle's overlay and inline checkout.
+- Webhook handling that verifies every event and keeps a local `subscription` table in step with Paddle, including events that arrive late or out of order.
+- `onGrantAccess` and `onRevokeAccess` callbacks on every status change that affects access, with an optional `revokePastDue` setting for dunning.
+- Subscription management: list, change plan, preview a plan change, cancel, restore, pause and resume.
+- Server-side proration billing mode, set once or decided per plan change.
+- Checkout is blocked for a user who already has a subscription, unless `allowMultipleSubscriptions` is on.
+- `subscription.waitFor` on the client waits for a new subscription's webhook to arrive after checkout.
+- A Paddle customer for each user, created at sign-up or on first use. An existing customer with the same email is only linked when it's safe to.
+- A user's changed email is synced to their Paddle customer.
+- Payment history and invoice downloads, read from Paddle.
+- Paddle customer portal links.
