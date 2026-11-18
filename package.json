@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Paddle Billing plugin for Better Auth",
   "type": "module",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/PaddleHQ-Playground/better-auth"
