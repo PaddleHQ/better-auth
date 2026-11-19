@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.1-rc.0 (2026-11-19)
+
+- No changes. A prerelease to test publishing from GitHub Actions.
+
+## 0.1.0 (2026-11-18)
 
 - Server plugin that creates Paddle transactions for checkout and redirects to your checkout page, with no default payment link required.
 - `PaddleCheckout` React component and `usePaddleCheckout` hook for Paddle's overlay and inline checkout.
