@@ -1,0 +1,6 @@
+# Agentic merge settings for this repository. Once it's here, a person reviews every change to this file.
+# To merge less without a person, lower max_label: a deleted file comes back from coding-standards.
+agentic_merge:
+  # The highest label a PR can have and still merge without a person, or none.
+  # changecontrol-service's README lists the labels and the platform's own limit.
+  max_label: very-low
