@@ -44,7 +44,22 @@ Webhooks are delivered at least once and can arrive out of order. For changes to
 - Write commit messages and pull request titles as [Conventional Commits](https://www.conventionalcommits.org/), for example `fix: revoke access when a paused subscription is canceled`.
 - Add a line to [CHANGELOG.md](CHANGELOG.md) for changes users will notice.
 - Update the README in the same pull request when you change an option, route or callback.
-- Don't change the published version or create tags in a pull request. Releases are made by the maintainers.
+- Don't change the version in `package.json`. Merging a version change publishes a release, which only the maintainers do.
+
+## Releasing
+
+A release goes out when the version in `package.json` changes on `main`. [The publish workflow](.github/workflows/publish.yml) runs on every push to `main` that changes `package.json`. If npm doesn't have that version yet, it type-checks, tests and builds the package, publishes it, and tags the commit with the version. If npm already has the version, it does nothing.
+
+1. Open a pull request that sets `version` in `package.json` and replaces `(unreleased)` in [CHANGELOG.md](CHANGELOG.md) with the release date. A prerelease version such as `0.2.0-rc.1` is published under npm's `next` tag, so it's only installed when asked for by version.
+2. Merge it.
+3. Approve the run when it waits on the `release` environment.
+
+### One-time setup
+
+- In the repository's **Settings > Environments**, create a `release` environment and add required reviewers. Without reviewers, a merged version change publishes straight away.
+- In the package's settings on npmjs.com, add a trusted publisher: GitHub Actions, organization `PaddleHQ`, repository `better-auth`, workflow `publish.yml`, environment `release`. The workflow then signs in to npm with a short-lived GitHub token, so no npm token is stored. An `NPM_TOKEN` secret on the `release` environment is used instead, if one is set.
+
+npm only attaches a [provenance statement](https://docs.npmjs.com/generating-provenance-statements) to a package published from a public repository. While this repository is private, the workflow publishes without one.
 
 ## Reporting security issues
 

@@ -1,0 +1,138 @@
+# Publishes to npm when a push to main changes the version in package.json,
+# then tags the commit with that version. Setup is in CONTRIBUTING.md.
+
+name: Publish
+
+on:
+  push:
+    branches:
+      - main
+    # The version only changes in package.json, so other pushes don't start a run.
+    paths:
+      - package.json
+
+permissions:
+  contents: read
+
+# Runs one at a time, so a second push can't publish the same version mid-run.
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check for a new version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      publish: ${{ steps.version.outputs.publish }}
+      version: ${{ steps.version.outputs.version }}
+
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@ccd8616d44fd3846e67624a50d5aad6d37bf2d25 # v2.22.1
+        with:
+          use-policy-store: true
+          api-key: ${{ secrets.STEPSECURITY_POLICY_STORE_API_KEY }}
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Check whether npm has this version
+        id: version
+        run: |
+          name="$(jq -r .name package.json)"
+          version="$(jq -r .version package.json)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          status="$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/${name/\//%2f}/$version")"
+          case "$status" in
+            200) echo "$name@$version is already on npm. Nothing to publish."; echo "publish=false" >> "$GITHUB_OUTPUT" ;;
+            404) echo "$name@$version isn't on npm yet. Publishing it."; echo "publish=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::The npm registry answered $status, so it isn't clear whether $version is published."; exit 1 ;;
+          esac
+
+  publish:
+    name: Publish to npm
+    needs: check
+    if: needs.check.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # Waits for approval when the `release` environment has required reviewers.
+    environment: release
+
+    permissions:
+      contents: read
+      # npm trusted publishing and provenance both need a GitHub OIDC token.
+      id-token: write
+
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@ccd8616d44fd3846e67624a50d5aad6d37bf2d25 # v2.22.1
+        with:
+          use-policy-store: true
+          api-key: ${{ secrets.STEPSECURITY_POLICY_STORE_API_KEY }}
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # Installs the pnpm version pinned in package.json's packageManager field.
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 'lts/*'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: 'pnpm install --frozen-lockfile'
+
+      - name: Type-check
+        run: 'pnpm typecheck'
+
+      - name: Run tests
+        run: 'pnpm test'
+
+      - name: Build
+        run: 'pnpm build'
+
+      - name: Publish
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          args=()
+          # npm rejects a provenance statement from a private repository.
+          if [ "$REPO_PRIVATE" = "false" ]; then args+=(--provenance); fi
+          # Keeps a prerelease such as 0.2.0-rc.1 off `latest`, so it's only installed on request.
+          if [[ "$VERSION" == *-* ]]; then args+=(--tag next); fi
+          # Without NPM_TOKEN, npm signs in through trusted publishing instead.
+          if [ -n "$NPM_TOKEN" ]; then npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"; fi
+          npm publish "${args[@]}"
+
+  tag:
+    name: Tag the release
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    # Kept out of the publish job, so the step holding the npm credentials can't write to the repo.
+    permissions:
+      contents: write
+
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@ccd8616d44fd3846e67624a50d5aad6d37bf2d25 # v2.22.1
+        with:
+          use-policy-store: true
+          api-key: ${{ secrets.STEPSECURITY_POLICY_STORE_API_KEY }}
+
+      - name: Create the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$VERSION" -f "sha=$GITHUB_SHA"
