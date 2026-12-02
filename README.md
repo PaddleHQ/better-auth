@@ -367,7 +367,8 @@ await authClient.paddle.subscription.restore();
 ```
 
 `restore` only works while a cancellation or pause is *scheduled*; it returns a `400` once the
-subscription has actually canceled or paused, or when nothing is scheduled.
+subscription has actually canceled or paused, or when nothing is scheduled. It checks Paddle
+rather than the local table, so it works straight after `cancel` or `pause`, before the webhook arrives.
 
 ### Pause and resume
 
@@ -383,8 +384,9 @@ await authClient.paddle.subscription.resume();
 await authClient.paddle.subscription.resume({ onResume: "continue_existing_billing_period" });
 ```
 
-`resume` only works on a subscription that is actually `paused`, and returns a `400` otherwise. To
-cancel a pause that is still scheduled, use `restore`. `onResume` is passed through to Paddle, which
+`resume` only works on a subscription that is actually `paused`, and returns a `400` otherwise. Like
+`restore`, it checks Paddle rather than the local table. To cancel a pause that is still scheduled,
+use `restore`. `onResume` is passed through to Paddle, which
 defaults to `start_new_billing_period`.
 
 Pausing revokes access and resuming grants it again, through `onRevokeAccess` / `onGrantAccess`, once

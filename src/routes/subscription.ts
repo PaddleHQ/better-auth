@@ -35,13 +35,9 @@ async function findOwnedSubscription(
 // A scheduled resume is excluded: clearing it would leave the subscription paused indefinitely.
 const RESTORABLE_ACTIONS = new Set(["cancel", "pause"]);
 
-function scheduledAction(row: SubscriptionRow): string | null {
-  if (!row.scheduledChange) return null;
-  try {
-    return (JSON.parse(row.scheduledChange) as { action?: string }).action ?? null;
-  } catch {
-    return null;
-  }
+// The local row only changes when a webhook lands, so a check right after another action must ask Paddle.
+function fetchLiveSubscription(options: PaddleOptions, row: SubscriptionRow) {
+  return withPaddleErrors(() => options.paddleClient.subscriptions.get(row.paddleSubscriptionId));
 }
 
 export const subscriptionList = (_options: PaddleOptions) =>
@@ -89,7 +85,8 @@ export const subscriptionRestore = (options: PaddleOptions) =>
     },
     async (ctx) => {
       const row = await findOwnedSubscription(ctx, ctx.body.subscriptionId);
-      const action = scheduledAction(row);
+      const live = await fetchLiveSubscription(options, row);
+      const action = live.scheduledChange?.action;
       if (!action || !RESTORABLE_ACTIONS.has(action)) {
         throw new APIError("BAD_REQUEST", { message: "No scheduled cancellation or pause to restore" });
       }
@@ -137,7 +134,8 @@ export const subscriptionResume = (options: PaddleOptions) =>
     },
     async (ctx) => {
       const row = await findOwnedSubscription(ctx, ctx.body.subscriptionId);
-      if (row.status !== "paused") {
+      const live = await fetchLiveSubscription(options, row);
+      if (live.status !== "paused") {
         // A pause that is only scheduled is undone with restore, not resume.
         throw new APIError("BAD_REQUEST", { message: "Subscription is not paused" });
       }
