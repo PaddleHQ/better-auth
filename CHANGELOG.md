@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 (2026-12-03)
+
+- `restore` and `resume` check the subscription in Paddle instead of the local table, so they work straight after `cancel` or `pause`, before the webhook arrives. Each makes one extra Paddle API call.
+
 ## 0.1.1-rc.0 (2026-11-19)
 
 - No changes. A prerelease to test publishing from GitHub Actions.

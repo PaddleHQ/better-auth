@@ -60,6 +60,7 @@ describe("subscription verbs", () => {
     const { auth, db, mock, signUp } = createTestAuth();
     const { headers, user } = await signUp();
     await seedSubscription(db, user.id, { cancelAtPeriodEnd: true, scheduledChange: '{"action":"cancel"}' });
+    mock.subscriptions.get.mockResolvedValueOnce({ id: "sub_1", status: "active", scheduledChange: { action: "cancel" } });
     await auth.api.paddleSubscriptionRestore({ body: {}, headers });
     expect(mock.subscriptions.update).toHaveBeenCalledWith("sub_1", { scheduledChange: null });
   });
@@ -68,14 +69,29 @@ describe("subscription verbs", () => {
     const { auth, db, mock, signUp } = createTestAuth();
     const { headers, user } = await signUp();
     await seedSubscription(db, user.id, { scheduledChange: '{"action":"pause","effectiveAt":"2026-08-01T00:00:00Z"}' });
+    mock.subscriptions.get.mockResolvedValueOnce({
+      id: "sub_1",
+      status: "active",
+      scheduledChange: { action: "pause", effectiveAt: "2026-08-01T00:00:00Z" },
+    });
     await auth.api.paddleSubscriptionRestore({ body: {}, headers });
     expect(mock.subscriptions.update).toHaveBeenCalledWith("sub_1", { scheduledChange: null });
   });
 
-  it("refuses to restore when nothing is scheduled", async () => {
+  it("restores a change Paddle has scheduled before its webhook reaches the local row", async () => {
     const { auth, db, mock, signUp } = createTestAuth();
     const { headers, user } = await signUp();
     await seedSubscription(db, user.id);
+    mock.subscriptions.get.mockResolvedValueOnce({ id: "sub_1", status: "active", scheduledChange: { action: "cancel" } });
+    await auth.api.paddleSubscriptionRestore({ body: {}, headers });
+    expect(mock.subscriptions.get).toHaveBeenCalledWith("sub_1");
+    expect(mock.subscriptions.update).toHaveBeenCalledWith("sub_1", { scheduledChange: null });
+  });
+
+  it("refuses to restore when Paddle has nothing scheduled, even if the local row says otherwise", async () => {
+    const { auth, db, mock, signUp } = createTestAuth();
+    const { headers, user } = await signUp();
+    await seedSubscription(db, user.id, { cancelAtPeriodEnd: true, scheduledChange: '{"action":"cancel"}' });
     await expect(auth.api.paddleSubscriptionRestore({ body: {}, headers })).rejects.toMatchObject({
       status: "BAD_REQUEST",
     });
@@ -85,9 +101,11 @@ describe("subscription verbs", () => {
   it("refuses to restore a scheduled resume, which would leave the subscription paused indefinitely", async () => {
     const { auth, db, mock, signUp } = createTestAuth();
     const { headers, user } = await signUp();
-    await seedSubscription(db, user.id, {
+    await seedSubscription(db, user.id, { status: "paused" });
+    mock.subscriptions.get.mockResolvedValueOnce({
+      id: "sub_1",
       status: "paused",
-      scheduledChange: '{"action":"resume","effectiveAt":"2026-08-01T00:00:00Z"}',
+      scheduledChange: { action: "resume", effectiveAt: "2026-08-01T00:00:00Z" },
     });
     await expect(auth.api.paddleSubscriptionRestore({ body: {}, headers })).rejects.toMatchObject({
       status: "BAD_REQUEST",
@@ -126,6 +144,7 @@ describe("subscription verbs", () => {
     const { auth, db, mock, signUp } = createTestAuth();
     const { headers, user } = await signUp();
     await seedSubscription(db, user.id, { status: "paused" });
+    mock.subscriptions.get.mockResolvedValueOnce({ id: "sub_1", status: "paused", scheduledChange: null });
     const res = await auth.api.paddleSubscriptionResume({ body: {}, headers });
     expect(mock.subscriptions.resume).toHaveBeenCalledWith("sub_1", { effectiveFrom: "immediately" });
     expect(res).toEqual({ subscriptionId: "sub_1", status: "active" });
@@ -135,6 +154,7 @@ describe("subscription verbs", () => {
     const { auth, db, mock, signUp } = createTestAuth();
     const { headers, user } = await signUp();
     await seedSubscription(db, user.id, { status: "paused" });
+    mock.subscriptions.get.mockResolvedValueOnce({ id: "sub_1", status: "paused", scheduledChange: null });
     await auth.api.paddleSubscriptionResume({ body: { onResume: "continue_existing_billing_period" }, headers });
     expect(mock.subscriptions.resume).toHaveBeenCalledWith("sub_1", {
       effectiveFrom: "immediately",
@@ -142,10 +162,25 @@ describe("subscription verbs", () => {
     });
   });
 
-  it("refuses to resume a subscription that is not paused", async () => {
+  it("resumes a subscription Paddle has paused before its webhook reaches the local row", async () => {
     const { auth, db, mock, signUp } = createTestAuth();
     const { headers, user } = await signUp();
-    await seedSubscription(db, user.id, { scheduledChange: '{"action":"pause","effectiveAt":"2026-08-01T00:00:00Z"}' });
+    await seedSubscription(db, user.id);
+    mock.subscriptions.get.mockResolvedValueOnce({ id: "sub_1", status: "paused", scheduledChange: null });
+    await auth.api.paddleSubscriptionResume({ body: {}, headers });
+    expect(mock.subscriptions.get).toHaveBeenCalledWith("sub_1");
+    expect(mock.subscriptions.resume).toHaveBeenCalledWith("sub_1", { effectiveFrom: "immediately" });
+  });
+
+  it("refuses to resume a subscription Paddle says is not paused, even if the local row says it is", async () => {
+    const { auth, db, mock, signUp } = createTestAuth();
+    const { headers, user } = await signUp();
+    await seedSubscription(db, user.id, { status: "paused" });
+    mock.subscriptions.get.mockResolvedValueOnce({
+      id: "sub_1",
+      status: "active",
+      scheduledChange: { action: "pause", effectiveAt: "2026-08-01T00:00:00Z" },
+    });
     await expect(auth.api.paddleSubscriptionResume({ body: {}, headers })).rejects.toMatchObject({
       status: "BAD_REQUEST",
     });
