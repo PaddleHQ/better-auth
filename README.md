@@ -2,7 +2,7 @@
 
 Paddle Billing plugin for [Better Auth](https://better-auth.com). Webhook-driven local subscription
 state, server-created transactions, and a drop-in checkout component for Paddle's overlay/inline
-checkout — no default payment link required.
+checkout.
 
 > Status: pre-release. APIs may change before 1.0.
 
@@ -49,7 +49,12 @@ creates them — it references existing Paddle **price IDs** (`pri_...`), so set
    **prices** to it (e.g. a monthly price and an annual price for your "Pro" plan). You can also do
    this via the [Paddle API](https://developer.paddle.com/api-reference/prices/overview).
 3. Copy each price's `pri_...` id — these go into `subscription.plans` (see below).
-4. Grab your credentials (see [Environment variables](#environment-variables)): a server-side
+4. Set a **default payment link** under **Checkout > Checkout settings**. Paddle won't create a
+   transaction without one (`transaction_default_checkout_url_not_set`). The plugin still sends
+   customers to your `checkoutPage`, but Paddle uses the default link in its own emails, such as the
+   one to update a payment method. Point it at your checkout page, since `PaddleCheckout` opens
+   those links too (see [Checkout](#checkout)).
+5. Grab your credentials (see [Environment variables](#environment-variables)): a server-side
    **API key**, a client-side **client token**, and a **webhook secret** for the notification
    destination you'll create in [Webhook events](#webhook-events).
 
@@ -105,7 +110,7 @@ export const auth = betterAuth({
 });
 ```
 
-Run `npx @better-auth/cli migrate` (or `generate`) to add the `subscription` table and the
+Run `npx auth@latest migrate` (or `generate`) to add the `subscription` table and the
 `user.paddleCustomerId` column. Then point a Paddle notification destination at
 `https://your-app.com/api/auth/paddle/webhook` — see [Webhook events](#webhook-events) for what to
 subscribe to.
