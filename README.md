@@ -257,6 +257,10 @@ token, otherwise `"production"`), `displayMode`, `theme`,
 (the query param carrying the transaction id — must match the server's `checkoutParam`, default
 `"txn"`).
 
+`PaddleCheckout` also reads `_ptxn`, the param Paddle puts on its payment links, and lets Paddle.js
+open that checkout with your `displayMode` and `theme`. So you can set your checkout page as the
+default payment link in Paddle, and the links in Paddle's emails open the same checkout.
+
 `onCompleted` firing means the checkout UI finished — the subscription becomes readable in your
 database once the webhook arrives, which is usually under a second later but not instantaneous.
 Before sending the user to a page gated on that subscription, wait for it:

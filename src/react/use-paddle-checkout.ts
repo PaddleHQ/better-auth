@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
-import { initializePaddle, type Paddle, type PaddleEventData } from "@paddle/paddle-js";
+import { initializePaddle, type CheckoutSettings, type Paddle, type PaddleEventData } from "@paddle/paddle-js";
+import { PADDLE_TRANSACTION_PARAM } from "./url";
 
 export interface UsePaddleCheckoutOptions {
   clientToken: string;
@@ -18,6 +19,18 @@ function environmentForToken(clientToken: string): "sandbox" | "production" {
   return clientToken.startsWith("test_") ? "sandbox" : "production";
 }
 
+function checkoutSettings(opts: UsePaddleCheckoutOptions): CheckoutSettings {
+  const displayMode = opts.displayMode ?? "overlay";
+  if (displayMode === "overlay") return { displayMode, theme: opts.theme };
+  return {
+    displayMode,
+    theme: opts.theme,
+    frameTarget: opts.frameTarget ?? "paddle-checkout-frame",
+    frameInitialHeight: 450,
+    frameStyle: "width: 100%; min-width: 312px; background-color: transparent; border: none;",
+  };
+}
+
 export type CheckoutStatus = "idle" | "loading" | "open" | "completed" | "error";
 
 export function usePaddleCheckout(options: UsePaddleCheckoutOptions) {
@@ -31,11 +44,14 @@ export function usePaddleCheckout(options: UsePaddleCheckoutOptions) {
     setStatus("loading");
     try {
       const opts = optionsRef.current;
+      const settings = checkoutSettings(opts);
+      let openedOnInitialize = false;
       if (!paddleRef.current) {
         paddleRef.current =
           (await initializePaddle({
             token: opts.clientToken,
             environment: opts.environment ?? environmentForToken(opts.clientToken),
+            checkout: { settings },
             eventCallback: (event: PaddleEventData) => {
               if (event.name === "checkout.completed") {
                 setStatus("completed");
@@ -48,23 +64,13 @@ export function usePaddleCheckout(options: UsePaddleCheckoutOptions) {
               }
             },
           })) ?? null;
+        // Paddle.Initialize opens the page's _ptxn transaction itself, with the settings above.
+        // Opening it again would show it twice.
+        openedOnInitialize =
+          new URLSearchParams(window.location.search).get(PADDLE_TRANSACTION_PARAM) === transactionId;
       }
       if (!paddleRef.current) throw new Error("Failed to initialize Paddle.js");
-      paddleRef.current.Checkout.open({
-        transactionId,
-        settings: {
-          displayMode: opts.displayMode ?? "overlay",
-          theme: opts.theme,
-          ...(opts.displayMode === "inline"
-            ? {
-                frameTarget: opts.frameTarget ?? "paddle-checkout-frame",
-                frameInitialHeight: 450,
-                frameStyle:
-                  "width: 100%; min-width: 312px; background-color: transparent; border: none;",
-              }
-            : {}),
-        },
-      });
+      if (!openedOnInitialize) paddleRef.current.Checkout.open({ transactionId, settings });
       setStatus("open");
     } catch (error) {
       setStatus("error");

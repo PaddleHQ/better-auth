@@ -88,11 +88,46 @@ describe("<PaddleCheckout />", () => {
     expect(container.querySelector(".paddle-checkout-frame")).toBeNull();
     expect(open).not.toHaveBeenCalled();
   });
+
+  it("lets Paddle.js open a _ptxn transaction itself, with the component's settings", async () => {
+    window.history.replaceState({}, "", "/checkout?_ptxn=txn_ptxn1");
+    const { container } = render(
+      <PaddleCheckout clientToken="test_token" displayMode="inline" theme="dark" />,
+    );
+    await waitFor(() => {
+      expect(initializePaddle).toHaveBeenCalledWith(
+        expect.objectContaining({
+          checkout: {
+            settings: expect.objectContaining({
+              displayMode: "inline",
+              theme: "dark",
+              frameTarget: "paddle-checkout-frame",
+            }),
+          },
+        }),
+      );
+    });
+    expect(open).not.toHaveBeenCalled();
+    expect(container.querySelector(".paddle-checkout-frame")).not.toBeNull();
+  });
 });
 
 describe("usePaddleCheckout", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.history.replaceState({}, "", "/");
+  });
+
+  it("opens a transaction that isn't the page's _ptxn after Paddle.js initializes", async () => {
+    window.history.replaceState({}, "", "/billing?_ptxn=txn_other");
+    let openCheckout: ((transactionId: string) => Promise<void>) | undefined;
+    function Harness() {
+      openCheckout = usePaddleCheckout({ clientToken: "test_token" }).open;
+      return null;
+    }
+    render(<Harness />);
+    await act(() => openCheckout!("txn_mine"));
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ transactionId: "txn_mine" }));
   });
 
   it("keeps a referentially stable `open` function identity across re-renders", async () => {

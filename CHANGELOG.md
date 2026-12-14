@@ -5,6 +5,7 @@
 - `PaddleCheckout` and `usePaddleCheckout` default `environment` to `"sandbox"` when the client token starts with `test_`. Before, leaving it out with a sandbox token broke the checkout, because Paddle.js defaults to production.
 - `@paddle/better-auth/react` is marked `"use client"`, so a Server Component can import and render `PaddleCheckout` without its own `"use client"`.
 - `PaddleCheckout` in inline mode renders `fallback` when the URL has no transaction id. Before, it rendered an empty frame and the page looked blank.
+- `PaddleCheckout` reads `_ptxn` as well as `txn`, so your checkout page can also be your default payment link. Paddle.js opens a `_ptxn` checkout itself, so the component passes your settings to Paddle.js instead of opening it a second time.
 
 ## 0.1.1 (2026-12-03)
 
