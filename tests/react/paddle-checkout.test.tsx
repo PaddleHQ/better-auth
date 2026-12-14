@@ -78,6 +78,16 @@ describe("<PaddleCheckout />", () => {
     expect(await findByText(/no transaction/i)).toBeTruthy();
     expect(open).not.toHaveBeenCalled();
   });
+
+  it("renders the fallback instead of an empty frame in inline mode when no transaction id is present", async () => {
+    window.history.replaceState({}, "", "/checkout");
+    const { container, findByText } = render(
+      <PaddleCheckout clientToken="test_token" displayMode="inline" fallback={<p>Pick a plan first</p>} />,
+    );
+    expect(await findByText("Pick a plan first")).toBeTruthy();
+    expect(container.querySelector(".paddle-checkout-frame")).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+  });
 });
 
 describe("usePaddleCheckout", () => {
