@@ -92,7 +92,10 @@ describe("transaction invoice", () => {
     mock.transactions.get.mockRejectedValueOnce({ code: "entity_not_found", detail: "Entity txn_x not found", type: "request_error" });
     await expect(
       auth.api.paddleTransactionInvoice({ headers, body: { transactionId: "txn_x" } }),
-    ).rejects.toMatchObject({ status: "NOT_FOUND", body: expect.objectContaining({ message: "Transaction not found" }) });
+    ).rejects.toMatchObject({
+      status: "NOT_FOUND",
+      body: expect.objectContaining({ message: "Transaction not found", code: "TRANSACTION_NOT_FOUND" }),
+    });
   });
 
   it("404s when the user has no Paddle customer", async () => {
@@ -110,7 +113,7 @@ describe("transaction invoice", () => {
     mock.transactions.get.mockResolvedValueOnce(transaction({ status: "paid", invoiceNumber: null }));
     await expect(
       auth.api.paddleTransactionInvoice({ headers, body: { transactionId: "txn_1" } }),
-    ).rejects.toMatchObject({ status: "BAD_REQUEST" });
+    ).rejects.toMatchObject({ status: "BAD_REQUEST", body: expect.objectContaining({ code: "INVOICE_NOT_READY" }) });
     expect(mock.transactions.getInvoicePDF).not.toHaveBeenCalled();
   });
 });

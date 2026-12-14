@@ -134,6 +134,31 @@ describe("getOrCreatePaddleCustomer", () => {
     expect(adapter.update).not.toHaveBeenCalled();
   });
 
+  it("turns a Paddle API error from customers.create into a 4xx with Paddle's code", async () => {
+    const { paddle, mock } = createMockPaddle();
+    mock.customers.create.mockRejectedValueOnce({
+      code: "invalid_field",
+      detail: "Invalid request.",
+      type: "request_error",
+    });
+    await expect(
+      getOrCreatePaddleCustomer({ options: opts(paddle), adapter: fakeAdapter(), user: baseUser }),
+    ).rejects.toMatchObject({ status: "UNPROCESSABLE_ENTITY", body: { code: "invalid_field" } });
+  });
+
+  it("turns a Paddle API error from the email lookup into a 4xx with Paddle's code", async () => {
+    const { paddle, mock } = createMockPaddle();
+    mock.customers.create.mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "customer_already_exists" }));
+    mock.customers.list.mockReturnValueOnce({
+      async *[Symbol.asyncIterator]() {
+        throw { code: "forbidden", detail: "Not allowed.", type: "request_error" };
+      },
+    });
+    await expect(
+      getOrCreatePaddleCustomer({ options: opts(paddle), adapter: fakeAdapter(), user: baseUser }),
+    ).rejects.toMatchObject({ status: "UNPROCESSABLE_ENTITY", body: { code: "forbidden" } });
+  });
+
   it("rethrows the original conflict error when no existing customer is found by email", async () => {
     const { paddle, mock } = createMockPaddle();
     const conflictError = Object.assign(new Error("conflict"), { code: "customer_already_exists" });

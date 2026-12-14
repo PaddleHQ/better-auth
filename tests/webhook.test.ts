@@ -32,6 +32,7 @@ describe("POST /paddle/webhook", () => {
     mock.webhooks.unmarshal.mockRejectedValueOnce(new Error("bad signature"));
     const res = await auth.handler(webhookRequest());
     expect(res.status).toBe(401);
+    expect(await res.json()).toMatchObject({ code: "INVALID_SIGNATURE" });
     expect(db.subscription).toHaveLength(0);
   });
 

@@ -6,6 +6,8 @@
 - `@paddle/better-auth/react` is marked `"use client"`, so a Server Component can import and render `PaddleCheckout` without its own `"use client"`.
 - `PaddleCheckout` in inline mode renders `fallback` when the URL has no transaction id. Before, it rendered an empty frame and the page looked blank.
 - `PaddleCheckout` reads `_ptxn` as well as `txn`, so your checkout page can also be your default payment link. Paddle.js opens a `_ptxn` checkout itself, so the component passes your settings to Paddle.js instead of opening it a second time.
+- Every error the plugin returns has a `code`. New codes: `SUBSCRIPTIONS_NOT_ENABLED`, `UNKNOWN_PLAN`, `SUBSCRIPTION_NOT_FOUND`, `MULTIPLE_SUBSCRIPTIONS`, `NOTHING_TO_RESTORE`, `NOT_PAUSED`, `TRANSACTION_NOT_FOUND`, `INVOICE_NOT_READY`, `MISSING_SIGNATURE` and `INVALID_SIGNATURE`. `checkout` now returns `EMAIL_VERIFICATION_REQUIRED` too. The README lists them all.
+- A Paddle error while creating or looking up a customer returns a `404` or `422` with Paddle's code, instead of a `500` with no code.
 
 ## 0.1.1 (2026-12-03)
 

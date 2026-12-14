@@ -1,6 +1,7 @@
 import type { User } from "better-auth";
 import { APIError } from "better-auth/api";
 import type { DBAdapter } from "better-auth/types";
+import { toApiError, withPaddleErrors } from "./paddle-error";
 import type { PaddleOptions } from "./types";
 
 export async function getOrCreatePaddleCustomer(args: {
@@ -28,9 +29,9 @@ export async function getOrCreatePaddleCustomer(args: {
     // Paddle customer emails are unique — on a genuine duplicate-email conflict,
     // link the existing customer instead of masking unrelated errors (network,
     // rate limit, auth, etc.) behind a fallback lookup.
-    if (!isCustomerConflict(error)) throw error;
-    const existing = await findCustomerByEmail(paddle, user.email);
-    if (!existing) throw error;
+    if (!isCustomerConflict(error)) throw toApiError(error);
+    const existing = await withPaddleErrors(() => findCustomerByEmail(paddle, user.email));
+    if (!existing) throw toApiError(error);
     await assertCanLink({ adapter, user, existing });
     customerId = existing.id;
   }

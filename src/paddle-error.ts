@@ -27,14 +27,15 @@ export async function withPaddleErrors<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (error) {
-    if (isPaddleApiError(error)) {
-      // Paddle reports missing/unknown entities (e.g. an already-canceled or
-      // deleted subscription) with a `*_not_found` code — surface those as
-      // 404s; everything else (validation, invalid state transitions) as a
-      // 422 the caller can act on.
-      const status = error.code.endsWith("_not_found") ? "NOT_FOUND" : "UNPROCESSABLE_ENTITY";
-      throw new APIError(status, { message: error.detail, code: error.code });
-    }
-    throw error;
+    throw toApiError(error);
   }
+}
+
+/** The error `withPaddleErrors` throws, for a caller that has to inspect the original error first. */
+export function toApiError(error: unknown): unknown {
+  if (!isPaddleApiError(error)) return error;
+  // Paddle names a missing entity's error `*_not_found`. Anything else, like a validation error or
+  // a change the subscription's state doesn't allow, is one the caller can act on.
+  const status = error.code.endsWith("_not_found") ? "NOT_FOUND" : "UNPROCESSABLE_ENTITY";
+  return new APIError(status, { message: error.detail, code: error.code });
 }

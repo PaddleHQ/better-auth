@@ -50,6 +50,16 @@ describe("POST /paddle/checkout", () => {
     const { headers } = await signUp();
     await expect(auth.api.paddleCheckout({ body: { plan: "enterprise" }, headers })).rejects.toMatchObject({
       status: "BAD_REQUEST",
+      body: expect.objectContaining({ code: "UNKNOWN_PLAN" }),
+    });
+  });
+
+  it("rejects checkout when subscriptions are not enabled", async () => {
+    const { auth, signUp } = createTestAuth({ subscription: { enabled: false, plans: [] } });
+    const { headers } = await signUp();
+    await expect(auth.api.paddleCheckout({ body: { plan: "pro" }, headers })).rejects.toMatchObject({
+      status: "BAD_REQUEST",
+      body: expect.objectContaining({ code: "SUBSCRIPTIONS_NOT_ENABLED" }),
     });
   });
 
@@ -71,6 +81,7 @@ describe("POST /paddle/checkout", () => {
     const { headers } = await signUp();
     await expect(auth.api.paddleCheckout({ body: { plan: "pro" }, headers })).rejects.toMatchObject({
       status: "FORBIDDEN",
+      body: expect.objectContaining({ code: "EMAIL_VERIFICATION_REQUIRED" }),
     });
   });
 

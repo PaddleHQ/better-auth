@@ -94,7 +94,7 @@ export const transactionInvoice = (options: PaddleOptions) =>
     },
     async (ctx) => {
       // One 404 for missing and not-yours alike, so callers can't probe for other customers' transactions.
-      const notFound = () => new APIError("NOT_FOUND", { message: "Transaction not found" });
+      const notFound = () => new APIError("NOT_FOUND", { message: "Transaction not found", code: "TRANSACTION_NOT_FOUND" });
       const customerId = await findPaddleCustomerId(ctx);
       if (!customerId) throw notFound();
       const transaction = await withPaddleErrors(() =>
@@ -104,7 +104,10 @@ export const transactionInvoice = (options: PaddleOptions) =>
       });
       if (transaction.customerId !== customerId) throw notFound();
       if (!INVOICED_STATUSES.has(transaction.status)) {
-        throw new APIError("BAD_REQUEST", { message: "This transaction has no invoice yet" });
+        throw new APIError("BAD_REQUEST", {
+          message: "This transaction has no invoice yet",
+          code: "INVOICE_NOT_READY",
+        });
       }
       // Paddle's link expires, so it's fetched on every request and never stored.
       const invoice = await withPaddleErrors(() =>

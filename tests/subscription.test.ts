@@ -94,6 +94,7 @@ describe("subscription verbs", () => {
     await seedSubscription(db, user.id, { cancelAtPeriodEnd: true, scheduledChange: '{"action":"cancel"}' });
     await expect(auth.api.paddleSubscriptionRestore({ body: {}, headers })).rejects.toMatchObject({
       status: "BAD_REQUEST",
+      body: expect.objectContaining({ code: "NOTHING_TO_RESTORE" }),
     });
     expect(mock.subscriptions.update).not.toHaveBeenCalled();
   });
@@ -109,6 +110,7 @@ describe("subscription verbs", () => {
     });
     await expect(auth.api.paddleSubscriptionRestore({ body: {}, headers })).rejects.toMatchObject({
       status: "BAD_REQUEST",
+      body: expect.objectContaining({ code: "NOTHING_TO_RESTORE" }),
     });
     expect(mock.subscriptions.update).not.toHaveBeenCalled();
   });
@@ -183,6 +185,7 @@ describe("subscription verbs", () => {
     });
     await expect(auth.api.paddleSubscriptionResume({ body: {}, headers })).rejects.toMatchObject({
       status: "BAD_REQUEST",
+      body: expect.objectContaining({ code: "NOT_PAUSED" }),
     });
     expect(mock.subscriptions.resume).not.toHaveBeenCalled();
   });
@@ -329,7 +332,7 @@ describe("subscription verbs", () => {
     await seedSubscription(db, user.id);
     await expect(
       auth.api.paddleSubscriptionPreview({ body: { plan: "enterprise" }, headers }),
-    ).rejects.toMatchObject({ status: "BAD_REQUEST" });
+    ).rejects.toMatchObject({ status: "BAD_REQUEST", body: expect.objectContaining({ code: "UNKNOWN_PLAN" }) });
     expect(mock.subscriptions.previewUpdate).not.toHaveBeenCalled();
   });
 
@@ -338,6 +341,7 @@ describe("subscription verbs", () => {
     const { headers } = await signUp();
     await expect(auth.api.paddleSubscriptionCancel({ body: {}, headers })).rejects.toMatchObject({
       status: "NOT_FOUND",
+      body: expect.objectContaining({ code: "SUBSCRIPTION_NOT_FOUND" }),
     });
   });
 
@@ -348,6 +352,7 @@ describe("subscription verbs", () => {
     await seedSubscription(db, user.id, { paddleSubscriptionId: "sub_2" });
     await expect(auth.api.paddleSubscriptionCancel({ body: {}, headers })).rejects.toMatchObject({
       status: "BAD_REQUEST",
+      body: expect.objectContaining({ code: "MULTIPLE_SUBSCRIPTIONS" }),
     });
   });
 
@@ -386,6 +391,6 @@ describe("subscription verbs", () => {
     await seedSubscription(db, "someone_else", { paddleSubscriptionId: "sub_theirs" });
     await expect(
       auth.api.paddleSubscriptionCancel({ body: { subscriptionId: "sub_theirs" }, headers }),
-    ).rejects.toMatchObject({ status: "NOT_FOUND" });
+    ).rejects.toMatchObject({ status: "NOT_FOUND", body: expect.objectContaining({ code: "SUBSCRIPTION_NOT_FOUND" }) });
   });
 });
