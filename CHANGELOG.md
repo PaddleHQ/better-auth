@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `PaddleCheckout` and `usePaddleCheckout` default `environment` to `"sandbox"` when the client token starts with `test_`. Before, leaving it out with a sandbox token broke the checkout, because Paddle.js defaults to production.
+
 ## 0.1.1 (2026-12-03)
 
 - `restore` and `resume` check the subscription in Paddle instead of the local table, so they work straight after `cancel` or `pause`, before the webhook arrives. Each makes one extra Paddle API call.

@@ -3,6 +3,7 @@ import { initializePaddle, type Paddle, type PaddleEventData } from "@paddle/pad
 
 export interface UsePaddleCheckoutOptions {
   clientToken: string;
+  /** Default: "sandbox" for a client token that starts with `test_`, otherwise "production". */
   environment?: "sandbox" | "production";
   displayMode?: "overlay" | "inline";
   theme?: "light" | "dark";
@@ -10,6 +11,11 @@ export interface UsePaddleCheckoutOptions {
   onCompleted?: (data: unknown) => void;
   onError?: (data: unknown) => void;
   onClosed?: () => void;
+}
+
+// Paddle.js defaults to production, and a sandbox client token only works in sandbox.
+function environmentForToken(clientToken: string): "sandbox" | "production" {
+  return clientToken.startsWith("test_") ? "sandbox" : "production";
 }
 
 export type CheckoutStatus = "idle" | "loading" | "open" | "completed" | "error";
@@ -29,7 +35,7 @@ export function usePaddleCheckout(options: UsePaddleCheckoutOptions) {
         paddleRef.current =
           (await initializePaddle({
             token: opts.clientToken,
-            environment: opts.environment,
+            environment: opts.environment ?? environmentForToken(opts.clientToken),
             eventCallback: (event: PaddleEventData) => {
               if (event.name === "checkout.completed") {
                 setStatus("completed");
