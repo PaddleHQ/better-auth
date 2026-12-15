@@ -33,6 +33,23 @@ describe("<PaddleCheckout />", () => {
     });
   });
 
+  it.each([
+    ["test_token", "sandbox"],
+    ["live_token", "production"],
+  ])("picks the environment from a %s when none is passed", async (clientToken, environment) => {
+    render(<PaddleCheckout clientToken={clientToken} />);
+    await waitFor(() => {
+      expect(initializePaddle).toHaveBeenCalledWith(expect.objectContaining({ environment }));
+    });
+  });
+
+  it("uses the environment passed over the one the token implies", async () => {
+    render(<PaddleCheckout clientToken="test_token" environment="production" />);
+    await waitFor(() => {
+      expect(initializePaddle).toHaveBeenCalledWith(expect.objectContaining({ environment: "production" }));
+    });
+  });
+
   it("renders a frame container and passes frameTarget in inline mode", async () => {
     const { container } = render(
       <PaddleCheckout clientToken="test_token" displayMode="inline" />,

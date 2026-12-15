@@ -243,7 +243,6 @@ export default function CheckoutPage() {
   return (
     <PaddleCheckout
       clientToken={process.env.NEXT_PUBLIC_PADDLE_CLIENT_TOKEN!}
-      environment="sandbox"        // or "production"
       displayMode="inline"         // or "overlay"
       theme="light"                // or "dark"
       onCompleted={() => (window.location.href = "/welcome")}
@@ -252,7 +251,8 @@ export default function CheckoutPage() {
 }
 ```
 
-`PaddleCheckout` props: `clientToken` (required), `environment`, `displayMode`, `theme`,
+`PaddleCheckout` props: `clientToken` (required), `environment` (default: `"sandbox"` for a `test_`
+token, otherwise `"production"`), `displayMode`, `theme`,
 `onCompleted(data)`, `fallback` (rendered when the URL has no valid transaction id), and `paramName`
 (the query param carrying the transaction id — must match the server's `checkoutParam`, default
 `"txn"`).
