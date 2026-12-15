@@ -156,20 +156,23 @@ describe("getOrCreatePaddleCustomer", () => {
     });
     await expect(
       getOrCreatePaddleCustomer({ options: opts(paddle), adapter: fakeAdapter(), user: baseUser }),
-    ).rejects.toMatchObject({ status: "UNPROCESSABLE_ENTITY", body: { code: "forbidden" } });
+    ).rejects.toMatchObject({ status: "INTERNAL_SERVER_ERROR", body: { code: "forbidden" } });
   });
 
-  it("rethrows the original conflict error when no existing customer is found by email", async () => {
+  it("passes on Paddle's conflict as a 422 when no existing customer is found by email", async () => {
     const { paddle, mock } = createMockPaddle();
-    const conflictError = Object.assign(new Error("conflict"), { code: "customer_already_exists" });
-    mock.customers.create.mockRejectedValueOnce(conflictError);
+    mock.customers.create.mockRejectedValueOnce({
+      code: "customer_already_exists",
+      detail: "Customer already exists.",
+      type: "request_error",
+    });
     mock.customers.list.mockReturnValueOnce({
       async *[Symbol.asyncIterator]() {},
     });
     const adapter = fakeAdapter();
     await expect(
       getOrCreatePaddleCustomer({ options: opts(paddle), adapter, user: baseUser }),
-    ).rejects.toBe(conflictError);
+    ).rejects.toMatchObject({ status: "UNPROCESSABLE_ENTITY", body: { code: "customer_already_exists" } });
     expect(adapter.update).not.toHaveBeenCalled();
   });
 

@@ -16,6 +16,7 @@ import { webhook } from "./routes/webhook";
 import { getSchema } from "./schema";
 import type { PaddleOptions } from "./types";
 
+export { PADDLE_ERROR_CODES, type PaddleErrorCode } from "./error-codes";
 export type {
   PaddleOptions,
   PaddlePlan,

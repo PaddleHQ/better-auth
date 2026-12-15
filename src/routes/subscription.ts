@@ -1,5 +1,6 @@
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import { z } from "zod";
+import { PADDLE_ERROR_CODES } from "../error-codes";
 import { withPaddleErrors } from "../paddle-error";
 import { resolvePlans, resolvePriceId } from "../plans";
 import type { PaddleOptions, SubscriptionRow } from "../types";
@@ -16,18 +17,18 @@ async function findOwnedSubscription(
   if (subscriptionId) {
     const match = rows.find((r) => r.paddleSubscriptionId === subscriptionId);
     if (!match) {
-      throw new APIError("NOT_FOUND", { message: "Subscription not found", code: "SUBSCRIPTION_NOT_FOUND" });
+      throw new APIError("NOT_FOUND", { message: "Subscription not found", code: PADDLE_ERROR_CODES.SUBSCRIPTION_NOT_FOUND });
     }
     return match;
   }
   const active = rows.filter((r) => r.status !== "canceled");
   if (active.length === 0) {
-    throw new APIError("NOT_FOUND", { message: "Subscription not found", code: "SUBSCRIPTION_NOT_FOUND" });
+    throw new APIError("NOT_FOUND", { message: "Subscription not found", code: PADDLE_ERROR_CODES.SUBSCRIPTION_NOT_FOUND });
   }
   if (active.length > 1) {
     throw new APIError("BAD_REQUEST", {
       message: "Multiple active subscriptions found; pass subscriptionId",
-      code: "MULTIPLE_SUBSCRIPTIONS",
+      code: PADDLE_ERROR_CODES.MULTIPLE_SUBSCRIPTIONS,
     });
   }
   return active[0];
@@ -91,7 +92,7 @@ export const subscriptionRestore = (options: PaddleOptions) =>
       if (!action || !RESTORABLE_ACTIONS.has(action)) {
         throw new APIError("BAD_REQUEST", {
           message: "No scheduled cancellation or pause to restore",
-          code: "NOTHING_TO_RESTORE",
+          code: PADDLE_ERROR_CODES.NOTHING_TO_RESTORE,
         });
       }
       const result = await withPaddleErrors(() =>
@@ -141,7 +142,7 @@ export const subscriptionResume = (options: PaddleOptions) =>
       const live = await fetchLiveSubscription(options, row);
       if (live.status !== "paused") {
         // A pause that is only scheduled is undone with restore, not resume.
-        throw new APIError("BAD_REQUEST", { message: "Subscription is not paused", code: "NOT_PAUSED" });
+        throw new APIError("BAD_REQUEST", { message: "Subscription is not paused", code: PADDLE_ERROR_CODES.NOT_PAUSED });
       }
       const result = await withPaddleErrors(() =>
         options.paddleClient.subscriptions.resume(row.paddleSubscriptionId, {
@@ -167,14 +168,14 @@ async function resolvePlanChange(
   if (!options.subscription?.enabled) {
     throw new APIError("BAD_REQUEST", {
       message: "Subscriptions are not enabled",
-      code: "SUBSCRIPTIONS_NOT_ENABLED",
+      code: PADDLE_ERROR_CODES.SUBSCRIPTIONS_NOT_ENABLED,
     });
   }
   const row = await findOwnedSubscription(ctx, ctx.body.subscriptionId);
   const plans = await resolvePlans(options.subscription.plans);
   const resolved = resolvePriceId(plans, ctx.body.plan, ctx.body.annual);
   if (!resolved) {
-    throw new APIError("BAD_REQUEST", { message: `Unknown plan: ${ctx.body.plan}`, code: "UNKNOWN_PLAN" });
+    throw new APIError("BAD_REQUEST", { message: `Unknown plan: ${ctx.body.plan}`, code: PADDLE_ERROR_CODES.UNKNOWN_PLAN });
   }
   // Never taken from the request: a caller choosing do_not_bill would upgrade without paying.
   const configured = options.subscription.prorationBillingMode ?? "prorated_immediately";

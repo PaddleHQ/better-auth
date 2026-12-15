@@ -527,6 +527,13 @@ sufficient.
 ## Errors
 
 Every error the plugin returns has a `code`, so you can branch on it rather than on the message.
+The plugin's own codes are exported as `PADDLE_ERROR_CODES`:
+
+```ts
+import { PADDLE_ERROR_CODES } from "@paddle/better-auth";
+
+if (error.code === PADDLE_ERROR_CODES.ALREADY_SUBSCRIBED) showManageSubscription();
+```
 
 | Code | Status | When |
 | --- | --- | --- |
@@ -543,8 +550,16 @@ Every error the plugin returns has a `code`, so you can branch on it rather than
 | `INVOICE_NOT_READY` | `400` | `transaction.invoice` before Paddle has issued the invoice. |
 | `MISSING_SIGNATURE`, `INVALID_SIGNATURE` | `401` | A webhook request that Paddle didn't sign. |
 
-When Paddle rejects a call, the plugin passes on Paddle's own error code and message. The status is
-`404` for a code ending in `_not_found` and `422` for anything else.
+When Paddle rejects a call, the plugin passes on Paddle's own error code and message, with a status
+that says who can fix it:
+
+| Status | When |
+| --- | --- |
+| `500` | Paddle rejected your API key, or the key lacks a permission: `authentication_missing`, `authentication_malformed`, `invalid_token`, `invalid_access_token`, `invalid_client_token` or `forbidden`. better-auth logs these, so you see them. |
+| `429` | Paddle's rate limit (`too_many_requests`). The response has Paddle's `Retry-After` header. |
+| `502` | Any other error on Paddle's side. |
+| `404` | A code ending in `_not_found`. |
+| `422` | Anything else, like a validation error, which the user can act on. |
 
 ## Options
 

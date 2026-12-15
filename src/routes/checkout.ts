@@ -2,6 +2,7 @@ import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api
 import { z } from "zod";
 import { buildCheckoutUrl } from "../checkout-url";
 import { getOrCreatePaddleCustomer } from "../customer";
+import { PADDLE_ERROR_CODES } from "../error-codes";
 import { withPaddleErrors } from "../paddle-error";
 import { resolvePlans, resolvePriceId } from "../plans";
 import type { PaddleOptions } from "../types";
@@ -24,20 +25,20 @@ export const checkout = (options: PaddleOptions) =>
       if (!options.subscription?.enabled) {
         throw new APIError("BAD_REQUEST", {
           message: "Subscriptions are not enabled",
-          code: "SUBSCRIPTIONS_NOT_ENABLED",
+          code: PADDLE_ERROR_CODES.SUBSCRIPTIONS_NOT_ENABLED,
         });
       }
       const { user } = ctx.context.session;
       if (options.subscription.requireEmailVerification && !user.emailVerified) {
         throw new APIError("FORBIDDEN", {
           message: "Email verification required",
-          code: "EMAIL_VERIFICATION_REQUIRED",
+          code: PADDLE_ERROR_CODES.EMAIL_VERIFICATION_REQUIRED,
         });
       }
       const plans = await resolvePlans(options.subscription.plans);
       const resolved = resolvePriceId(plans, ctx.body.plan, ctx.body.annual);
       if (!resolved) {
-        throw new APIError("BAD_REQUEST", { message: `Unknown plan: ${ctx.body.plan}`, code: "UNKNOWN_PLAN" });
+        throw new APIError("BAD_REQUEST", { message: `Unknown plan: ${ctx.body.plan}`, code: PADDLE_ERROR_CODES.UNKNOWN_PLAN });
       }
       if (!options.subscription.allowMultipleSubscriptions) {
         const subscriptions: Array<{ status: string }> = await ctx.context.adapter.findMany({
@@ -48,7 +49,7 @@ export const checkout = (options: PaddleOptions) =>
         if (subscriptions.some((subscription) => subscription.status !== "canceled")) {
           throw new APIError("BAD_REQUEST", {
             message: "You already have a subscription. Change its plan instead of starting a new checkout.",
-            code: "ALREADY_SUBSCRIBED",
+            code: PADDLE_ERROR_CODES.ALREADY_SUBSCRIBED,
           });
         }
       }

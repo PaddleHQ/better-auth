@@ -1,6 +1,7 @@
 import type { User } from "better-auth";
 import { APIError } from "better-auth/api";
 import type { DBAdapter } from "better-auth/types";
+import { PADDLE_ERROR_CODES } from "./error-codes";
 import { toApiError, withPaddleErrors } from "./paddle-error";
 import type { PaddleOptions } from "./types";
 
@@ -105,7 +106,7 @@ async function assertCanLink(args: {
     if (holder.id === user.id) return;
     throw new APIError("FORBIDDEN", {
       message: "This email belongs to another account's billing customer",
-      code: "CUSTOMER_HELD_BY_ANOTHER_USER",
+      code: PADDLE_ERROR_CODES.CUSTOMER_HELD_BY_ANOTHER_USER,
     });
   }
   // Created for this user by an earlier call whose id never reached the user record.
@@ -113,7 +114,7 @@ async function assertCanLink(args: {
   if (!user.emailVerified) {
     throw new APIError("FORBIDDEN", {
       message: "Email verification required",
-      code: "EMAIL_VERIFICATION_REQUIRED",
+      code: PADDLE_ERROR_CODES.EMAIL_VERIFICATION_REQUIRED,
     });
   }
 }
