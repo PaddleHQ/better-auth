@@ -110,6 +110,20 @@ describe("<PaddleCheckout />", () => {
     expect(open).not.toHaveBeenCalled();
     expect(container.querySelector(".paddle-checkout-frame")).not.toBeNull();
   });
+
+  it("opens a _ptxn transaction itself when Paddle.js was already initialized on the page", async () => {
+    // Once Paddle.js is initialized, the loader calls Paddle.Update, which doesn't open _ptxn.
+    vi.stubGlobal("PaddleBillingV1", { Initialized: true });
+    window.history.replaceState({}, "", "/checkout?_ptxn=txn_ptxn1");
+    try {
+      render(<PaddleCheckout clientToken="test_token" />);
+      await waitFor(() => {
+        expect(open).toHaveBeenCalledWith(expect.objectContaining({ transactionId: "txn_ptxn1" }));
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("usePaddleCheckout", () => {

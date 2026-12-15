@@ -31,6 +31,11 @@ function checkoutSettings(opts: UsePaddleCheckoutOptions): CheckoutSettings {
   };
 }
 
+/** `PaddleBillingV1` is the global that Paddle.js sets and the loader reads for Paddle Billing. */
+function isPaddleInitialized(): boolean {
+  return (window as { PaddleBillingV1?: Paddle }).PaddleBillingV1?.Initialized === true;
+}
+
 export type CheckoutStatus = "idle" | "loading" | "open" | "completed" | "error";
 
 export function usePaddleCheckout(options: UsePaddleCheckoutOptions) {
@@ -47,6 +52,11 @@ export function usePaddleCheckout(options: UsePaddleCheckoutOptions) {
       const settings = checkoutSettings(opts);
       let openedOnInitialize = false;
       if (!paddleRef.current) {
+        // Paddle.Initialize opens the page's _ptxn checkout itself, so opening it again would show it twice.
+        // The loader calls Initialize only once per page, and Update after that, which opens nothing.
+        openedOnInitialize =
+          !isPaddleInitialized() &&
+          new URLSearchParams(window.location.search).get(PADDLE_TRANSACTION_PARAM) === transactionId;
         paddleRef.current =
           (await initializePaddle({
             token: opts.clientToken,
@@ -64,10 +74,6 @@ export function usePaddleCheckout(options: UsePaddleCheckoutOptions) {
               }
             },
           })) ?? null;
-        // Paddle.Initialize opens the page's _ptxn transaction itself, with the settings above.
-        // Opening it again would show it twice.
-        openedOnInitialize =
-          new URLSearchParams(window.location.search).get(PADDLE_TRANSACTION_PARAM) === transactionId;
       }
       if (!paddleRef.current) throw new Error("Failed to initialize Paddle.js");
       if (!openedOnInitialize) paddleRef.current.Checkout.open({ transactionId, settings });
