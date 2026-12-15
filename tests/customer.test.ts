@@ -134,17 +134,45 @@ describe("getOrCreatePaddleCustomer", () => {
     expect(adapter.update).not.toHaveBeenCalled();
   });
 
-  it("rethrows the original conflict error when no existing customer is found by email", async () => {
+  it("turns a Paddle API error from customers.create into a 4xx with Paddle's code", async () => {
     const { paddle, mock } = createMockPaddle();
-    const conflictError = Object.assign(new Error("conflict"), { code: "customer_already_exists" });
-    mock.customers.create.mockRejectedValueOnce(conflictError);
+    mock.customers.create.mockRejectedValueOnce({
+      code: "invalid_field",
+      detail: "Invalid request.",
+      type: "request_error",
+    });
+    await expect(
+      getOrCreatePaddleCustomer({ options: opts(paddle), adapter: fakeAdapter(), user: baseUser }),
+    ).rejects.toMatchObject({ status: "UNPROCESSABLE_ENTITY", body: { code: "invalid_field" } });
+  });
+
+  it("turns a Paddle API error from the email lookup into a 4xx with Paddle's code", async () => {
+    const { paddle, mock } = createMockPaddle();
+    mock.customers.create.mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "customer_already_exists" }));
+    mock.customers.list.mockReturnValueOnce({
+      async *[Symbol.asyncIterator]() {
+        throw { code: "forbidden", detail: "Not allowed.", type: "request_error" };
+      },
+    });
+    await expect(
+      getOrCreatePaddleCustomer({ options: opts(paddle), adapter: fakeAdapter(), user: baseUser }),
+    ).rejects.toMatchObject({ status: "INTERNAL_SERVER_ERROR", body: { code: "forbidden" } });
+  });
+
+  it("passes on Paddle's conflict as a 422 when no existing customer is found by email", async () => {
+    const { paddle, mock } = createMockPaddle();
+    mock.customers.create.mockRejectedValueOnce({
+      code: "customer_already_exists",
+      detail: "Customer already exists.",
+      type: "request_error",
+    });
     mock.customers.list.mockReturnValueOnce({
       async *[Symbol.asyncIterator]() {},
     });
     const adapter = fakeAdapter();
     await expect(
       getOrCreatePaddleCustomer({ options: opts(paddle), adapter, user: baseUser }),
-    ).rejects.toBe(conflictError);
+    ).rejects.toMatchObject({ status: "UNPROCESSABLE_ENTITY", body: { code: "customer_already_exists" } });
     expect(adapter.update).not.toHaveBeenCalled();
   });
 

@@ -1,6 +1,8 @@
 import type { User } from "better-auth";
 import { APIError } from "better-auth/api";
 import type { DBAdapter } from "better-auth/types";
+import { PADDLE_ERROR_CODES } from "./error-codes";
+import { toApiError, withPaddleErrors } from "./paddle-error";
 import type { PaddleOptions } from "./types";
 
 export async function getOrCreatePaddleCustomer(args: {
@@ -28,9 +30,9 @@ export async function getOrCreatePaddleCustomer(args: {
     // Paddle customer emails are unique — on a genuine duplicate-email conflict,
     // link the existing customer instead of masking unrelated errors (network,
     // rate limit, auth, etc.) behind a fallback lookup.
-    if (!isCustomerConflict(error)) throw error;
-    const existing = await findCustomerByEmail(paddle, user.email);
-    if (!existing) throw error;
+    if (!isCustomerConflict(error)) throw toApiError(error);
+    const existing = await withPaddleErrors(() => findCustomerByEmail(paddle, user.email));
+    if (!existing) throw toApiError(error);
     await assertCanLink({ adapter, user, existing });
     customerId = existing.id;
   }
@@ -104,7 +106,7 @@ async function assertCanLink(args: {
     if (holder.id === user.id) return;
     throw new APIError("FORBIDDEN", {
       message: "This email belongs to another account's billing customer",
-      code: "CUSTOMER_HELD_BY_ANOTHER_USER",
+      code: PADDLE_ERROR_CODES.CUSTOMER_HELD_BY_ANOTHER_USER,
     });
   }
   // Created for this user by an earlier call whose id never reached the user record.
@@ -112,7 +114,7 @@ async function assertCanLink(args: {
   if (!user.emailVerified) {
     throw new APIError("FORBIDDEN", {
       message: "Email verification required",
-      code: "EMAIL_VERIFICATION_REQUIRED",
+      code: PADDLE_ERROR_CODES.EMAIL_VERIFICATION_REQUIRED,
     });
   }
 }

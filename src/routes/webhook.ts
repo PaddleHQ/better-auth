@@ -1,4 +1,5 @@
 import { APIError, createAuthEndpoint } from "better-auth/api";
+import { PADDLE_ERROR_CODES } from "../error-codes";
 import { resolvePlans } from "../plans";
 import type { PaddleOptions } from "../types";
 import { reduceSubscriptionEvent, type PaddleSubscriptionPayload } from "../webhook/reducer";
@@ -15,7 +16,7 @@ export const webhook = (options: PaddleOptions) =>
       const signature = ctx.request?.headers.get("paddle-signature");
       const rawBody = await ctx.request?.text();
       if (!signature || !rawBody) {
-        throw new APIError("UNAUTHORIZED", { message: "Missing Paddle signature" });
+        throw new APIError("UNAUTHORIZED", { message: "Missing Paddle signature", code: PADDLE_ERROR_CODES.MISSING_SIGNATURE });
       }
 
       let event: Awaited<ReturnType<typeof options.paddleClient.webhooks.unmarshal>>;
@@ -23,7 +24,7 @@ export const webhook = (options: PaddleOptions) =>
         event = await options.paddleClient.webhooks.unmarshal(rawBody, options.webhookSecret, signature);
       } catch {
         ctx.context.logger.warn("paddle: webhook signature verification failed");
-        throw new APIError("UNAUTHORIZED", { message: "Invalid Paddle signature" });
+        throw new APIError("UNAUTHORIZED", { message: "Invalid Paddle signature", code: PADDLE_ERROR_CODES.INVALID_SIGNATURE });
       }
 
       if (event.eventType.startsWith("subscription.")) {

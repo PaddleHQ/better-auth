@@ -19,6 +19,7 @@ checkout — no default payment link required.
 - [Payment history and invoices](#payment-history-and-invoices)
 - [Access control](#access-control)
 - [Webhook events](#webhook-events)
+- [Errors](#errors)
 - [Options](#options)
 - [Environment variables](#environment-variables)
 
@@ -522,6 +523,43 @@ nothing with it on its own. Subscribe to these only if you want to handle them y
 
 If all you need is subscription state and access control, the `subscription.*` events alone are
 sufficient.
+
+## Errors
+
+Every error the plugin returns has a `code`, so you can branch on it rather than on the message.
+The plugin's own codes are exported as `PADDLE_ERROR_CODES`:
+
+```ts
+import { PADDLE_ERROR_CODES } from "@paddle/better-auth";
+
+if (error.code === PADDLE_ERROR_CODES.ALREADY_SUBSCRIBED) showManageSubscription();
+```
+
+| Code | Status | When |
+| --- | --- | --- |
+| `SUBSCRIPTIONS_NOT_ENABLED` | `400` | `checkout`, `subscription.update` or `subscription.preview` with `subscription.enabled` off. |
+| `UNKNOWN_PLAN` | `400` | The `plan` isn't in `subscription.plans`. |
+| `EMAIL_VERIFICATION_REQUIRED` | `403` | `checkout` with `requireEmailVerification` on and an unverified email, or linking an existing Paddle customer to an unverified email. See [Paddle customers](#paddle-customers). |
+| `CUSTOMER_HELD_BY_ANOTHER_USER` | `403` | The user's email belongs to a Paddle customer linked to another user. |
+| `ALREADY_SUBSCRIBED` | `400` | `checkout` for a user who already has a subscription. See [One subscription per user](#one-subscription-per-user). |
+| `SUBSCRIPTION_NOT_FOUND` | `404` | The user has no subscription that isn't canceled, or the `subscriptionId` isn't theirs. |
+| `MULTIPLE_SUBSCRIPTIONS` | `400` | The user has more than one subscription that isn't canceled, and no `subscriptionId` was passed. |
+| `NOTHING_TO_RESTORE` | `400` | `subscription.restore` when Paddle has no cancellation or pause scheduled. |
+| `NOT_PAUSED` | `400` | `subscription.resume` when Paddle says the subscription isn't paused. |
+| `TRANSACTION_NOT_FOUND` | `404` | `transaction.invoice` for a transaction that doesn't exist or isn't the user's. |
+| `INVOICE_NOT_READY` | `400` | `transaction.invoice` before Paddle has issued the invoice. |
+| `MISSING_SIGNATURE`, `INVALID_SIGNATURE` | `401` | A webhook request that Paddle didn't sign. |
+
+When Paddle rejects a call, the plugin passes on Paddle's own error code and message, with a status
+that says who can fix it:
+
+| Status | When |
+| --- | --- |
+| `500` | Paddle rejected your API key, or the key lacks a permission: `authentication_missing`, `authentication_malformed`, `invalid_token`, `invalid_access_token`, `invalid_client_token` or `forbidden`. better-auth logs these, so you see them. |
+| `429` | Paddle's rate limit (`too_many_requests`). The response has Paddle's `Retry-After` header. |
+| `502` | Any other error on Paddle's side. |
+| `404` | A code ending in `_not_found`. |
+| `422` | Anything else, like a validation error, which the user can act on. |
 
 ## Options
 

@@ -32,7 +32,22 @@ describe("POST /paddle/webhook", () => {
     mock.webhooks.unmarshal.mockRejectedValueOnce(new Error("bad signature"));
     const res = await auth.handler(webhookRequest());
     expect(res.status).toBe(401);
+    expect(await res.json()).toMatchObject({ code: "INVALID_SIGNATURE" });
     expect(db.subscription).toHaveLength(0);
+  });
+
+  it("rejects a request without a signature with 401", async () => {
+    const { auth, mock } = createTestAuth();
+    const res = await auth.handler(
+      new Request("http://localhost:3000/api/auth/paddle/webhook", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      }),
+    );
+    expect(res.status).toBe(401);
+    expect(await res.json()).toMatchObject({ code: "MISSING_SIGNATURE" });
+    expect(mock.webhooks.unmarshal).not.toHaveBeenCalled();
   });
 
   it("creates a subscription row from subscription.created and fires callbacks", async () => {
