@@ -34,14 +34,13 @@ export function PaddleCheckout({ paramName, fallback, ...options }: PaddleChecko
     }
   }, [transactionId, open]);
 
+  if (checked && !transactionId) {
+    return <>{fallback ?? <p>No transaction to check out. Start from the pricing page.</p>}</>;
+  }
   if (options.displayMode === "inline") {
     return <div className={options.frameTarget ?? "paddle-checkout-frame"} data-status={status} />;
   }
-  // Render nothing until the URL has actually been checked (server render and
-  // first client render both produce this), and nothing once a transaction id
-  // is found (the overlay checkout takes over).
-  if (!checked || transactionId) {
-    return null;
-  }
-  return <>{fallback ?? <p>No transaction to check out. Start from the pricing page.</p>}</>;
+  // The overlay draws itself over the page, so there's nothing to render once a transaction id is
+  // found. Before the URL is checked, the server render and first client render must match.
+  return null;
 }
