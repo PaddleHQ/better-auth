@@ -102,7 +102,6 @@ jobs:
       - name: Publish
         env:
           VERSION: ${{ needs.check.outputs.version }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           REPO_PRIVATE: ${{ github.event.repository.private }}
         run: |
           args=()
@@ -110,8 +109,6 @@ jobs:
           if [ "$REPO_PRIVATE" = "false" ]; then args+=(--provenance); fi
           # Keeps a prerelease such as 0.2.0-rc.1 off `latest`, so it's only installed on request.
           if [[ "$VERSION" == *-* ]]; then args+=(--tag next); fi
-          # Without NPM_TOKEN, npm signs in through trusted publishing instead.
-          if [ -n "$NPM_TOKEN" ]; then npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"; fi
           npm publish "${args[@]}"
 
   tag:

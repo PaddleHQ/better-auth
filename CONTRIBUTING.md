@@ -57,7 +57,7 @@ A release goes out when the version in `package.json` changes on `main`. [The pu
 ### One-time setup
 
 - In the repository's **Settings > Environments**, create a `release` environment and add required reviewers. Without reviewers, a merged version change publishes straight away.
-- In the package's settings on npmjs.com, add a trusted publisher: GitHub Actions, organization `PaddleHQ`, repository `better-auth`, workflow `publish.yml`, environment `release`. The workflow then signs in to npm with a short-lived GitHub token, so no npm token is stored. An `NPM_TOKEN` secret on the `release` environment is used instead, if one is set.
+- In the package's settings on npmjs.com, add a trusted publisher: GitHub Actions, organization `PaddleHQ`, repository `better-auth`, workflow `publish.yml`, environment `release`. The workflow then signs in to npm with a short-lived GitHub token, so no npm token is stored. The package refuses npm tokens, so this workflow is the only way to publish it.
 
 npm only attaches a [provenance statement](https://docs.npmjs.com/generating-provenance-statements) to a package published from a public repository. While this repository is private, the workflow publishes without one.
 
