@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-16)
 
 - `PaddleCheckout` and `usePaddleCheckout` default `environment` to `"sandbox"` when the client token starts with `test_`. Before, leaving it out with a sandbox token broke the checkout, because Paddle.js defaults to production.
 - `@paddle/better-auth/react` is marked `"use client"`, so a Server Component can import and render `PaddleCheckout` without its own `"use client"`.

@@ -50,7 +50,7 @@ Webhooks are delivered at least once and can arrive out of order. For changes to
 
 A release goes out when the version in `package.json` changes on `main`. [The publish workflow](.github/workflows/publish.yml) runs on every push to `main` that changes `package.json`. If npm doesn't have that version yet, it type-checks, tests and builds the package, publishes it, and tags the commit with the version. If npm already has the version, it does nothing.
 
-1. Open a pull request that sets `version` in `package.json` and replaces `(unreleased)` in [CHANGELOG.md](CHANGELOG.md) with the release date. A prerelease version such as `0.2.0-rc.1` is published under npm's `next` tag, so it's only installed when asked for by version.
+1. Open a pull request that sets `version` in `package.json` and renames the `## Unreleased` heading in [CHANGELOG.md](CHANGELOG.md) to the version and release date, such as `## 0.2.0 (2026-12-16)`. A prerelease version such as `0.2.0-rc.1` is published under npm's `next` tag, so it's only installed when asked for by version.
 2. Merge it.
 3. Approve the run when it waits on the `release` environment.
 
