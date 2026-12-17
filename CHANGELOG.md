@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1 (2026-12-17)
+
+- The `better-auth` peer dependency is now `^1.7.0`, up from `>=1.3.0`. The plugin is only tested against Better Auth 1.7, and `^` stops it claiming support for a 2.0 it hasn't been tested with.
+
 ## 1.0.0 (2026-12-17)
 
 - First stable release. From now on, a breaking change to the plugin's options, routes, callbacks or exports only comes in a new major version. No code changes since 0.2.0.
