@@ -4,8 +4,6 @@ Paddle Billing plugin for [Better Auth](https://better-auth.com). Webhook-driven
 state, server-created transactions, and a drop-in checkout component for Paddle's overlay/inline
 checkout.
 
-> Status: pre-release. APIs may change before 1.0.
-
 ## Contents
 
 - [How it works](#how-it-works)

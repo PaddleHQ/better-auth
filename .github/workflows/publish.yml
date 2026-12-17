@@ -102,11 +102,8 @@ jobs:
       - name: Publish
         env:
           VERSION: ${{ needs.check.outputs.version }}
-          REPO_PRIVATE: ${{ github.event.repository.private }}
         run: |
-          args=()
-          # npm rejects a provenance statement from a private repository.
-          if [ "$REPO_PRIVATE" = "false" ]; then args+=(--provenance); fi
+          args=(--provenance)
           # Keeps a prerelease such as 0.2.0-rc.1 off `latest`, so it's only installed on request.
           if [[ "$VERSION" == *-* ]]; then args+=(--tag next); fi
           npm publish "${args[@]}"
