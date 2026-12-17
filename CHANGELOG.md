@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0 (2026-12-17)
+
+- First stable release. From now on, a breaking change to the plugin's options, routes, callbacks or exports only comes in a new major version. No code changes since 0.2.0.
+
 ## 0.2.0 (2026-12-16)
 
 - `PaddleCheckout` and `usePaddleCheckout` default `environment` to `"sandbox"` when the client token starts with `test_`. Before, leaving it out with a sandbox token broke the checkout, because Paddle.js defaults to production.
