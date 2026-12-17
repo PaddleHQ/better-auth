@@ -42,7 +42,7 @@ body:
     attributes:
       label: Versions
       description: The versions of `@paddle/better-auth`, `better-auth` and Node.js you're using.
-      placeholder: "@paddle/better-auth 1.0.0, better-auth 1.7.19, Node.js 22.18.0"
+      placeholder: "@paddle/better-auth 1.0.1, better-auth 1.7.19, Node.js 22.18.0"
     validations:
       required: true
   - type: textarea
