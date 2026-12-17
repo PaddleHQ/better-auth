@@ -51,15 +51,14 @@ Webhooks are delivered at least once and can arrive out of order. For changes to
 A release goes out when the version in `package.json` changes on `main`. [The publish workflow](.github/workflows/publish.yml) runs on every push to `main` that changes `package.json`. If npm doesn't have that version yet, it type-checks, tests and builds the package, publishes it, and tags the commit with the version. If npm already has the version, it does nothing.
 
 1. Open a pull request that sets `version` in `package.json` and renames the `## Unreleased` heading in [CHANGELOG.md](CHANGELOG.md) to the version and release date, such as `## 0.2.0 (2026-12-16)`. A prerelease version such as `0.2.0-rc.1` is published under npm's `next` tag, so it's only installed when asked for by version.
-2. Merge it.
-3. Approve the run when it waits on the `release` environment.
+2. Get it approved by a code owner and merge it. That approval is the release sign-off: the workflow publishes without waiting.
 
 ### One-time setup
 
-- In the repository's **Settings > Environments**, create a `release` environment and add required reviewers. Without reviewers, a merged version change publishes straight away.
+- In the repository's **Settings > Environments**, create a `release` environment that only `main` can deploy to. A run from any other branch then can't publish, so merging a pull request is the only way to publish.
 - In the package's settings on npmjs.com, add a trusted publisher: GitHub Actions, organization `PaddleHQ`, repository `better-auth`, workflow `publish.yml`, environment `release`. The workflow then signs in to npm with a short-lived GitHub token, so no npm token is stored. The package refuses npm tokens, so this workflow is the only way to publish it.
 
-npm only attaches a [provenance statement](https://docs.npmjs.com/generating-provenance-statements) to a package published from a public repository. While this repository is private, the workflow publishes without one.
+The workflow attaches a [provenance statement](https://docs.npmjs.com/generating-provenance-statements) to each release, so anyone can check which commit and workflow run built it.
 
 ## Reporting security issues
 

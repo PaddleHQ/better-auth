@@ -59,7 +59,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
-    # Waits for approval when the `release` environment has required reviewers.
+    # npm only trusts runs that use this environment, and only `main` can use it.
     environment: release
 
     permissions:
